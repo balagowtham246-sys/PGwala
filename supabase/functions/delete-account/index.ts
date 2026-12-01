@@ -97,7 +97,7 @@ serve(async (req) => {
     }
 
     // Clear push tokens for this user
-    await adminClient.from('push_tokens').delete().eq('user_id', userId);
+    await adminClient.from('push_tokens').delete().eq('profile_id', userId);
 
     // Delete auth user (cascades profile row where configured)
     const { error: deleteErr } = await adminClient.auth.admin.deleteUser(userId);

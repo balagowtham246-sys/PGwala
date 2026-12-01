@@ -111,6 +111,34 @@ export type UpdateGuardDisplayMode =
   | 'optional_native'
   | 'ota_ready';
 
+const TRUSTED_DOWNLOAD_HOST_SUFFIXES = [
+  'expo.dev',
+  'play.google.com',
+  'apps.apple.com',
+  'github.com',
+  'objects.githubusercontent.com',
+  'supabase.co',
+  'pgwala.com',
+  'pgwala.in',
+] as const;
+
+/**
+ * Validates that an update download URL uses HTTPS and points to a trusted release/store host.
+ */
+export function isSafeDownloadUrl(url: string | null | undefined): boolean {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return TRUSTED_DOWNLOAD_HOST_SUFFIXES.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resolves which update prompt (if any) UpdateGuard should render,
  * prioritizing mandatory native binary upgrades ahead of OTA restarts.

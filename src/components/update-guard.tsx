@@ -15,6 +15,7 @@ import { AlertTriangle, Download, RefreshCw } from 'lucide-react-native';
 import { useModalBackHandler } from '@/hooks/use-modal-back-handler';
 import {
   checkAppVersion,
+  isSafeDownloadUrl,
   resolveUpdateGuardMode,
   VersionCheckResult,
 } from '@/lib/version-check';
@@ -85,10 +86,11 @@ export function UpdateGuard() {
   }
 
   const handleDownload = async () => {
-    if (versionState?.apkDownloadUrl) {
-      const supported = await Linking.canOpenURL(versionState.apkDownloadUrl);
+    const url = versionState?.apkDownloadUrl;
+    if (url && isSafeDownloadUrl(url)) {
+      const supported = await Linking.canOpenURL(url);
       if (supported) {
-        await Linking.openURL(versionState.apkDownloadUrl);
+        await Linking.openURL(url);
       }
     }
   };

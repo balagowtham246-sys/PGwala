@@ -17,8 +17,6 @@ import {
   resolveExpectedReturnDate,
   toSentenceCaseStatus,
 } from '@/lib/ux-utils';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Notifications from 'expo-notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { Clock, DoorOpen, HelpCircle, Home, LogOut } from 'lucide-react-native';
@@ -46,6 +44,10 @@ import {
 } from '@/hooks/use-movement';
 import { extractErrorMessage } from '@/lib/error-utils';
 import { queryKeys } from '@/lib/query-keys';
+import {
+  cancelReturnReminderNotification,
+  scheduleReturnReminderNotification,
+} from '@/lib/return-reminder';
 
 interface StudentResident {
   id: string;
@@ -75,60 +77,7 @@ interface MovementLog {
 
 type DateFilter = 'all' | 'today' | 'week' | 'month';
 
-const RETURN_REMINDER_STORAGE_KEY = '@pgwala_return_reminder_id';
 const ACCIDENTAL_TAP_WINDOW_MS = 5 * 60 * 1000;
-
-async function cancelReturnReminderNotification(): Promise<void> {
-  try {
-    const existingId = await AsyncStorage.getItem(RETURN_REMINDER_STORAGE_KEY);
-    if (existingId) {
-      if (Platform.OS !== 'web') {
-        await Notifications.cancelScheduledNotificationAsync(existingId).catch(() => { });
-      }
-      await AsyncStorage.removeItem(RETURN_REMINDER_STORAGE_KEY);
-    }
-  } catch {
-    // Non-fatal
-  }
-}
-
-async function scheduleReturnReminderNotification(
-  expectedReturnTime: string | null | undefined,
-  departedAtIso: string,
-  expectedReturnDate?: string | null
-): Promise<void> {
-  await cancelReturnReminderNotification();
-  if (Platform.OS === 'web') return;
-  const targetDate = resolveExpectedReturnDate(
-    expectedReturnTime,
-    departedAtIso,
-    expectedReturnDate
-  );
-  if (!targetDate || targetDate.getTime() <= Date.now()) return;
-  try {
-    const existing = await Notifications.getPermissionsAsync();
-    let granted = existing.granted || existing.status === 'granted';
-    if (!granted && existing.canAskAgain !== false) {
-      const req = await Notifications.requestPermissionsAsync();
-      granted = req.granted || req.status === 'granted';
-    }
-    if (!granted) return;
-    const notifId = await Notifications.scheduleNotificationAsync({
-      content: {
-        title: 'Return time reminder',
-        body: 'Your expected return time has passed. Mark Inside or tell your PG owner if you are running late.',
-        data: { type: 'return_reminder' },
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: targetDate,
-      },
-    });
-    await AsyncStorage.setItem(RETURN_REMINDER_STORAGE_KEY, notifId);
-  } catch {
-    // Non-fatal: local notifications may be unavailable or denied
-  }
-}
 
 function formatEventTime(isoString: string): string {
   try {

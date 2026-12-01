@@ -1441,3 +1441,70 @@ export function subscribePropertyResidentsRealtime(
     supabase.removeChannel(channel);
   };
 }
+
+export interface ResidentsPageParams {
+  propertyId: string;
+  limit?: number;
+  offset?: number;
+  activeOnly?: boolean;
+}
+
+export interface ResidentsPageResult {
+  items: RawResidentRow[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number;
+}
+
+const DEFAULT_RESIDENTS_PAGE_SIZE = 50;
+const MAX_RESIDENTS_PAGE_SIZE = 100;
+
+/**
+ * Paginated resident fetcher using PostgREST `.range()` for properties with 100+ residents.
+ */
+export async function fetchResidentsPage(
+  params: ResidentsPageParams
+): Promise<ServiceResult<ResidentsPageResult>> {
+  const limit = Math.min(
+    MAX_RESIDENTS_PAGE_SIZE,
+    Math.max(1, params.limit ?? DEFAULT_RESIDENTS_PAGE_SIZE)
+  );
+  const offset = Math.max(0, params.offset ?? 0);
+  const from = offset;
+  const to = offset + limit - 1;
+
+  try {
+    let query = supabase
+      .from('residents')
+      .select(
+        'id, property_id, profile_id, full_name, room_number, bed_label, phone_number, gender, joining_date, monthly_rent_paise, deposit_paise, emergency_contact, notes, is_active, updated_at, created_at',
+        { count: 'exact' }
+      )
+      .eq('property_id', params.propertyId);
+
+    if (params.activeOnly !== false) {
+      query = query.eq('is_active', true);
+    }
+
+    const { data, error, count } = await query
+      .order('room_number', { ascending: true })
+      .order('full_name', { ascending: true })
+      .range(from, to);
+
+    if (error) {
+      return fail(error, 'Could not load residents page.');
+    }
+
+    const items = (data as RawResidentRow[]) ?? [];
+    const total = count ?? offset + items.length;
+    const nextOffset = offset + items.length;
+    return ok({
+      items,
+      total,
+      hasMore: nextOffset < total,
+      nextOffset,
+    });
+  } catch (err) {
+    return fail(err, 'Could not load residents page.');
+  }
+}

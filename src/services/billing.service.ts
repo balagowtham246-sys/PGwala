@@ -1450,3 +1450,81 @@ export async function cancelUnpaidCharge(
     endTrace(traceLabel);
   }
 }
+
+export interface PropertyChargesPageParams {
+  propertyId: string;
+  billingMonth?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PropertyChargeRow {
+  id: string;
+  resident_id: string;
+  category: string;
+  description: string | null;
+  amount_paise: number;
+  status: string;
+  billing_month: string;
+  due_date: string | null;
+  created_at: string;
+}
+
+export interface PropertyChargesPageResult {
+  items: PropertyChargeRow[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number;
+}
+
+const DEFAULT_CHARGES_PAGE_SIZE = 50;
+const MAX_CHARGES_PAGE_SIZE = 100;
+
+/**
+ * Paginated property charges fetcher using PostgREST `.range()` for high-volume billing periods.
+ */
+export async function fetchPropertyChargesPage(
+  params: PropertyChargesPageParams
+): Promise<ServiceResult<PropertyChargesPageResult>> {
+  const limit = Math.min(
+    MAX_CHARGES_PAGE_SIZE,
+    Math.max(1, params.limit ?? DEFAULT_CHARGES_PAGE_SIZE)
+  );
+  const offset = Math.max(0, params.offset ?? 0);
+  const from = offset;
+  const to = offset + limit - 1;
+
+  try {
+    let query = supabase
+      .from('charges')
+      .select(
+        'id, resident_id, category, description, amount_paise, status, billing_month, due_date, created_at',
+        { count: 'exact' }
+      )
+      .eq('property_id', params.propertyId);
+
+    if (params.billingMonth) {
+      query = query.eq('billing_month', params.billingMonth);
+    }
+
+    const { data, error, count } = await query
+      .order('created_at', { ascending: false })
+      .range(from, to);
+
+    if (error) {
+      return fail(error, 'Could not load property charges.');
+    }
+
+    const items = (data as PropertyChargeRow[]) ?? [];
+    const total = count ?? offset + items.length;
+    const nextOffset = offset + items.length;
+    return ok({
+      items,
+      total,
+      hasMore: nextOffset < total,
+      nextOffset,
+    });
+  } catch (err) {
+    return fail(err, 'Could not load property charges.');
+  }
+}

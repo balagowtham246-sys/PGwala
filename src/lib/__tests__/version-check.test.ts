@@ -1,6 +1,7 @@
 import {
   compareSemver,
   getAppVersion,
+  isSafeDownloadUrl,
   resolveUpdateGuardMode,
 } from '../version-check';
 
@@ -107,5 +108,23 @@ describe('resolveUpdateGuardMode (expo-updates + native UpdateGuard compatibilit
         dismissed: true,
       })
     ).toBe('none');
+  });
+});
+
+describe('isSafeDownloadUrl', () => {
+  it('allows HTTPS URLs from trusted release and store hosts', () => {
+    expect(isSafeDownloadUrl('https://expo.dev/artifacts/eas/abc.apk')).toBe(true);
+    expect(isSafeDownloadUrl('https://play.google.com/store/apps/details?id=com.pgwala.app')).toBe(true);
+    expect(isSafeDownloadUrl('https://github.com/pgwala/releases/download/v1.1.0/app.apk')).toBe(true);
+    expect(isSafeDownloadUrl('https://cbhguuqxxwoazdffmejr.supabase.co/storage/v1/object/public/releases/app.apk')).toBe(true);
+  });
+
+  it('rejects non-HTTPS, malformed, or untrusted host URLs', () => {
+    expect(isSafeDownloadUrl('http://expo.dev/artifacts/app.apk')).toBe(false);
+    expect(isSafeDownloadUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeDownloadUrl('https://evil-phishing.example.com/pgwala.apk')).toBe(false);
+    expect(isSafeDownloadUrl('https://expo.dev.evil.com/app.apk')).toBe(false);
+    expect(isSafeDownloadUrl('')).toBe(false);
+    expect(isSafeDownloadUrl(null)).toBe(false);
   });
 });

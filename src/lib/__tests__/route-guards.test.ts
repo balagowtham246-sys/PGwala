@@ -5,6 +5,10 @@ import {
   WARDEN_ROUTES,
 } from '../navigation-guards';
 
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
 describe('navigation-guards', () => {
   describe('unauthenticated users', () => {
     it('redirects unauthenticated users to /login if they attempt to access protected routes', () => {
@@ -221,6 +225,43 @@ describe('navigation-guards', () => {
       expect(
         evaluateNavigationRedirect({ hasSession: true, role: 'student', currentSegment: 'owner-join-requests' })
       ).toBe('/resident-tabs');
+    });
+
+    it('enforces strict allowlist for dev/admin routes and unknown segments', () => {
+      expect(
+        evaluateNavigationRedirect({ hasSession: true, role: 'student', currentSegment: 'admin-owners' })
+      ).toBe('/resident-tabs');
+      expect(
+        evaluateNavigationRedirect({ hasSession: true, role: 'student', currentSegment: 'dev-monitor' })
+      ).toBe('/resident-tabs');
+      expect(
+        evaluateNavigationRedirect({ hasSession: true, role: 'student', currentSegment: 'unknown-route' })
+      ).toBe('/resident-tabs');
+      expect(
+        evaluateNavigationRedirect({
+          hasSession: true,
+          role: 'owner',
+          currentSegment: 'admin-owners',
+          userEmail: 'regular.owner@example.com',
+          isDevBuild: false,
+        })
+      ).toBe('/owner-tabs');
+      expect(
+        evaluateNavigationRedirect({
+          hasSession: true,
+          role: 'owner',
+          currentSegment: 'admin-owners',
+          userEmail: 'admin.pgwala@gmail.com',
+          isDevBuild: false,
+        })
+      ).toBeNull();
+      expect(
+        evaluateNavigationRedirect({
+          hasSession: true,
+          role: 'owner',
+          currentSegment: 'unknown-route',
+        })
+      ).toBe('/owner-tabs');
     });
   });
 });

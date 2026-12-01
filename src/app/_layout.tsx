@@ -56,10 +56,15 @@ function RootNavigationLayout() {
   const authUserId = session?.user?.id ?? null;
   const handledNotifIdsRef = useRef<Set<string>>(new Set());
 
-  // Register this device for food-alert pushes (residents and wardens only).
+  // Register this device for push notifications (owners, residents, and wardens).
   // Keyed on authUserId (not session object) so background JWT refreshes never re-trigger.
   useEffect(() => {
-    if (!authUserId || (pushRole !== 'student' && pushRole !== 'warden')) return;
+    if (
+      !authUserId ||
+      (pushRole !== 'owner' && pushRole !== 'student' && pushRole !== 'warden')
+    ) {
+      return;
+    }
     registerForPushNotifications().catch(() => {});
     return subscribeToPushTokenChanges();
   }, [authUserId, pushRole]);
@@ -112,6 +117,7 @@ function RootNavigationLayout() {
       hasSession: Boolean(session),
       role: profile?.role,
       currentSegment,
+      userEmail: session?.user?.email,
     });
 
     if (redirectTarget) {

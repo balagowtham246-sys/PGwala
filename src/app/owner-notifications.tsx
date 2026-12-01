@@ -10,20 +10,30 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import {
   Bell,
   CheckCircle2,
   Moon,
   Send,
-  ShieldAlert,
   Smartphone,
 } from 'lucide-react-native';
 
 import { OwnerTheme } from '@/constants/theme';
+import { useAuth } from '@/context/auth-context';
 import { useToast } from '@/context/toast-context';
 import { extractErrorMessage } from '@/lib/error-utils';
+import {
+  registerForPushNotifications,
+  unregisterPushToken,
+} from '@/lib/push-notifications';
+import {
+  DEFAULT_OWNER_NOTIFICATION_PREFERENCES,
+  fetchOwnerNotificationPreferences,
+  QUIET_HOURS_PRESETS,
+  saveOwnerNotificationPreferences,
+  type OwnerNotificationPreferences,
+} from '@/services/owner-notifications.service';
 import {
   HIGH_CONTRAST_SWITCH_COLORS,
   OwnerHeader,
@@ -31,54 +41,15 @@ import {
   SWITCH_THUMB_COLOR,
 } from '@/components/ui/owner';
 
-const STORAGE_NOTIF_PREFS = '@pgwala_owner_notif_prefs';
-
-const QUIET_HOURS_PRESETS = [
-  '10:00 PM – 7:00 AM',
-  '11:00 PM – 6:00 AM',
-  '9:00 PM – 7:00 AM',
-] as const;
-
-type QuietHoursWindow = (typeof QUIET_HOURS_PRESETS)[number];
-
-interface DeliveryChannels {
-  push: boolean;
-  whatsapp: boolean;
-  sms: boolean;
-}
-
-interface OwnerNotifPrefs {
-  nonCollegeAlerts: boolean;
-  eveningOnly: boolean;
-  rateLimitEnabled: boolean;
-  deliveryChannels: DeliveryChannels;
-  quietHoursEnabled: boolean;
-  quietHoursWindow: QuietHoursWindow;
-}
-
-const DEFAULT_PREFS: OwnerNotifPrefs = {
-  nonCollegeAlerts: true,
-  eveningOnly: true,
-  rateLimitEnabled: true,
-  deliveryChannels: {
-    push: true,
-    whatsapp: false,
-    sms: false,
-  },
-  quietHoursEnabled: false,
-  quietHoursWindow: '10:00 PM – 7:00 AM',
-};
-
-function isValidQuietWindow(val: unknown): val is QuietHoursWindow {
-  return (
-    typeof val === 'string' &&
-    (QUIET_HOURS_PRESETS as readonly string[]).includes(val)
-  );
-}
-
 export default function OwnerNotificationsScreen() {
+  const { session } = useAuth();
   const { showToast } = useToast();
-  const [prefs, setPrefs] = useState<OwnerNotifPrefs>(DEFAULT_PREFS);
+  const ownerId = session?.user?.id ?? null;
+
+  const [prefs, setPrefs] = useState<OwnerNotificationPreferences>(
+    DEFAULT_OWNER_NOTIFICATION_PREFERENCES
+  );
+  const [permissionStatus, setPermissionStatus] = useState<string>('checking');
   const [savedNotice, setSavedNotice] = useState(false);
   const [testingNotif, setTestingNotif] = useState(false);
   const [testNotice, setTestNotice] = useState<string | null>(null);
@@ -86,53 +57,27 @@ export default function OwnerNotificationsScreen() {
   useEffect(() => {
     let active = true;
     (async () => {
-      try {
-        const savedPrefs = await AsyncStorage.getItem(STORAGE_NOTIF_PREFS);
-        if (!active || !savedPrefs) return;
-        const parsed = JSON.parse(savedPrefs);
-        setPrefs({
-          nonCollegeAlerts:
-            typeof parsed.nonCollegeAlerts === 'boolean'
-              ? parsed.nonCollegeAlerts
-              : DEFAULT_PREFS.nonCollegeAlerts,
-          eveningOnly:
-            typeof parsed.eveningOnly === 'boolean'
-              ? parsed.eveningOnly
-              : DEFAULT_PREFS.eveningOnly,
-          rateLimitEnabled:
-            typeof parsed.rateLimitEnabled === 'boolean'
-              ? parsed.rateLimitEnabled
-              : DEFAULT_PREFS.rateLimitEnabled,
-          deliveryChannels: {
-            push:
-              typeof parsed.deliveryChannels?.push === 'boolean'
-                ? parsed.deliveryChannels.push
-                : DEFAULT_PREFS.deliveryChannels.push,
-            whatsapp:
-              typeof parsed.deliveryChannels?.whatsapp === 'boolean'
-                ? parsed.deliveryChannels.whatsapp
-                : DEFAULT_PREFS.deliveryChannels.whatsapp,
-            sms:
-              typeof parsed.deliveryChannels?.sms === 'boolean'
-                ? parsed.deliveryChannels.sms
-                : DEFAULT_PREFS.deliveryChannels.sms,
-          },
-          quietHoursEnabled:
-            typeof parsed.quietHoursEnabled === 'boolean'
-              ? parsed.quietHoursEnabled
-              : DEFAULT_PREFS.quietHoursEnabled,
-          quietHoursWindow: isValidQuietWindow(parsed.quietHoursWindow)
-            ? parsed.quietHoursWindow
-            : DEFAULT_PREFS.quietHoursWindow,
-        });
-      } catch (err) {
-        console.warn('Failed to load notification preferences:', err);
+      if (Platform.OS === 'web') {
+        if (active) setPermissionStatus('unavailable');
+      } else {
+        try {
+          const perm = await Notifications.getPermissionsAsync();
+          if (active) setPermissionStatus(perm.status);
+        } catch {
+          if (active) setPermissionStatus('unknown');
+        }
+      }
+
+      if (!ownerId) return;
+      const res = await fetchOwnerNotificationPreferences(ownerId);
+      if (active && res.ok) {
+        setPrefs(res.data);
       }
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [ownerId]);
 
   useEffect(() => {
     if (!savedNotice) return;
@@ -140,40 +85,40 @@ export default function OwnerNotificationsScreen() {
     return () => clearTimeout(timer);
   }, [savedNotice]);
 
-  const persistPreferences = async (next: OwnerNotifPrefs) => {
-    try {
-      await AsyncStorage.setItem(STORAGE_NOTIF_PREFS, JSON.stringify(next));
+  const persistPreferences = async (
+    next: OwnerNotificationPreferences,
+    previous: OwnerNotificationPreferences
+  ) => {
+    if (!ownerId) return;
+
+    if (next.pushEnabled !== previous.pushEnabled) {
+      if (next.pushEnabled) {
+        await registerForPushNotifications().catch(() => {});
+        if (Platform.OS !== 'web') {
+          const perm = await Notifications.getPermissionsAsync().catch(() => null);
+          if (perm) setPermissionStatus(perm.status);
+        }
+      } else {
+        await unregisterPushToken().catch(() => {});
+      }
+    }
+
+    const res = await saveOwnerNotificationPreferences(ownerId, next);
+    if (res.ok) {
       setSavedNotice(true);
-    } catch (err) {
-      console.warn('Failed to save notification preferences:', err);
+    } else {
+      setPrefs(previous);
+      showToast(res.error.message);
     }
   };
 
-  const updatePrefs = (patch: Partial<OwnerNotifPrefs>) => {
+  const updatePrefs = (patch: Partial<OwnerNotificationPreferences>) => {
     setPrefs((prev) => {
-      const next: OwnerNotifPrefs = {
+      const next: OwnerNotificationPreferences = {
         ...prev,
         ...patch,
-        deliveryChannels: {
-          ...prev.deliveryChannels,
-          ...(patch.deliveryChannels ?? {}),
-        },
       };
-      void persistPreferences(next);
-      return next;
-    });
-  };
-
-  const updateChannel = (channel: keyof DeliveryChannels, value: boolean) => {
-    setPrefs((prev) => {
-      const next: OwnerNotifPrefs = {
-        ...prev,
-        deliveryChannels: {
-          ...prev.deliveryChannels,
-          [channel]: value,
-        },
-      };
-      void persistPreferences(next);
+      void persistPreferences(next, prev);
       return next;
     });
   };
@@ -267,83 +212,36 @@ export default function OwnerNotificationsScreen() {
           </View>
         )}
 
-        {/* Resident Departure Alerts Section */}
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <ShieldAlert size={18} color={OwnerTheme.colors.warning} />
-            <Text style={styles.cardTitle}>Departure Alerts</Text>
-          </View>
-
-          <View style={styles.settingRow}>
-            <View style={styles.settingTextCol}>
-              <Text style={styles.settingLabel}>Non-College Exits</Text>
-              <Text style={styles.settingHint}>Outings, shopping, or hometown</Text>
-            </View>
-            <Switch
-              value={prefs.nonCollegeAlerts}
-              onValueChange={(val) => updatePrefs({ nonCollegeAlerts: val })}
-              trackColor={HIGH_CONTRAST_SWITCH_COLORS}
-              thumbColor={SWITCH_THUMB_COLOR}
-            />
-          </View>
-
-          {/* Nested Child Options */}
-          <View
-            style={[
-              styles.nestedChildren,
-              !prefs.nonCollegeAlerts && styles.nestedDisabled,
-            ]}
-            pointerEvents={prefs.nonCollegeAlerts ? 'auto' : 'none'}>
-            <View style={styles.settingRow}>
-              <View style={styles.settingTextCol}>
-                <Text style={styles.settingLabel}>Evening Only (6 PM+)</Text>
-                <Text style={styles.settingHint}>Skip daytime alerts</Text>
-              </View>
-              <Switch
-                value={prefs.eveningOnly}
-                disabled={!prefs.nonCollegeAlerts}
-                onValueChange={(val) => updatePrefs({ eveningOnly: val })}
-                trackColor={HIGH_CONTRAST_SWITCH_COLORS}
-                thumbColor={SWITCH_THUMB_COLOR}
-              />
-            </View>
-
-            <View style={[styles.settingRow, styles.lastRow]}>
-              <View style={styles.settingTextCol}>
-                <Text style={styles.settingLabel}>Limit Repeat Alerts</Text>
-                <Text style={styles.settingHint}>Max 1 alert per 15 min</Text>
-              </View>
-              <Switch
-                value={prefs.rateLimitEnabled}
-                disabled={!prefs.nonCollegeAlerts}
-                onValueChange={(val) => updatePrefs({ rateLimitEnabled: val })}
-                trackColor={HIGH_CONTRAST_SWITCH_COLORS}
-                thumbColor={SWITCH_THUMB_COLOR}
-              />
-            </View>
-          </View>
-        </View>
-
-        {/* Delivery Channels Section */}
+        {/* Push Delivery Section */}
         <View style={styles.card}>
           <View style={styles.cardHeader}>
             <Bell size={18} color={OwnerTheme.colors.primary} />
-            <Text style={styles.cardTitle}>Delivery Channels</Text>
+            <Text style={styles.cardTitle}>Push Notifications</Text>
           </View>
+          <Text style={styles.cardDescription}>
+            Device permission status:{' '}
+            {permissionStatus === 'granted'
+              ? 'Allowed'
+              : permissionStatus === 'denied'
+                ? 'Denied (enable in device settings)'
+                : permissionStatus === 'unavailable'
+                  ? 'Unavailable on web'
+                  : 'Not requested yet'}
+          </Text>
 
           <View style={[styles.settingRow, styles.lastRow]}>
             <View style={styles.settingTextCol}>
               <View style={styles.labelWithIcon}>
                 <Smartphone size={14} color={OwnerTheme.colors.textSecondary} />
-                <Text style={styles.settingLabel}>Push notifications</Text>
+                <Text style={styles.settingLabel}>Enable Push Notifications</Text>
               </View>
               <Text style={styles.settingHint}>
-                Instant alerts on this device through the PGwala app
+                Receive operational alerts on this device through the PGwala app
               </Text>
             </View>
             <Switch
-              value={prefs.deliveryChannels.push}
-              onValueChange={(val) => updateChannel('push', val)}
+              value={prefs.pushEnabled}
+              onValueChange={(val) => updatePrefs({ pushEnabled: val })}
               trackColor={HIGH_CONTRAST_SWITCH_COLORS}
               thumbColor={SWITCH_THUMB_COLOR}
             />

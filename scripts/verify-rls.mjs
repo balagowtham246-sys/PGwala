@@ -240,7 +240,7 @@ async function run() {
   const { data: wardenAssign } = await warden.client
     .from('property_wardens')
     .select('property_id')
-    .eq('warden_id', warden.user.id);
+    .eq('warden_profile_id', warden.user.id);
   const wardenPropIds = new Set((wardenAssign || []).map((w) => w.property_id));
   const { data: otherProps } = await otherOwner.client
     .from('properties')

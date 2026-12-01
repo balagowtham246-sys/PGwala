@@ -1,9 +1,9 @@
 import 'react-native-url-polyfill/auto';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 
 import { extractErrorMessage } from '@/lib/error-utils';
+import { SecureAuthStorage } from '@/lib/secure-auth-storage';
 
 export const supabaseUrl =
   process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
@@ -21,38 +21,11 @@ if (
   }
 }
 
-// Cross-platform safe storage wrapper for Native and Web (SSR-safe)
-const ExpoSafeStorage = {
-  getItem: async (key: string): Promise<string | null> => {
-    if (Platform.OS === 'web') {
-      if (typeof window === 'undefined' || !window.localStorage) return null;
-      return window.localStorage.getItem(key);
-    }
-    return AsyncStorage.getItem(key);
-  },
-  setItem: async (key: string, value: string): Promise<void> => {
-    if (Platform.OS === 'web') {
-      if (typeof window === 'undefined' || !window.localStorage) return;
-      window.localStorage.setItem(key, value);
-      return;
-    }
-    return AsyncStorage.setItem(key, value);
-  },
-  removeItem: async (key: string): Promise<void> => {
-    if (Platform.OS === 'web') {
-      if (typeof window === 'undefined' || !window.localStorage) return;
-      window.localStorage.removeItem(key);
-      return;
-    }
-    return AsyncStorage.removeItem(key);
-  },
-};
-
 const isTestEnv = process.env.NODE_ENV === 'test';
 
 export const supabase = createClient(supabaseUrl, supabasePublishableKey, {
   auth: {
-    storage: ExpoSafeStorage,
+    storage: SecureAuthStorage,
     autoRefreshToken: !isTestEnv,
     persistSession: !isTestEnv,
     detectSessionInUrl: Platform.OS === 'web' && !isTestEnv,
