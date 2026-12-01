@@ -1,18 +1,13 @@
-import { BottomSheetModal } from '@/components/ui/bottom-sheet-modal';
-import { FloatingActionPill } from '@/components/ui/floating-action-pill';
+import { AnnouncementComposeSheet } from '@/components/announcements/AnnouncementComposeSheet';
+import { WhatsAppRecipientsCard } from '@/components/announcements/WhatsAppRecipientsCard';
 import { DarkSlateHeroCard } from '@/components/ui/dark-slate-hero-card';
+import { FloatingActionPill } from '@/components/ui/floating-action-pill';
 import { useFocusEffect } from 'expo-router';
 import {
-  Bell,
   Building2,
   CheckCircle2,
-  ExternalLink,
   Megaphone,
-  MessageCircle,
-  Send,
-  Share2,
   Trash2,
-  Users,
 } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -23,11 +18,9 @@ import {
   Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
   Share,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -37,8 +30,6 @@ import {
   ErrorState,
   LoadingState,
   OwnerHeader,
-  PrimaryButton,
-  SecondaryButton,
   SectionHeader,
   StatusBadge,
 } from '@/components/ui/owner';
@@ -46,7 +37,7 @@ import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useProperty } from '@/context/property-context';
 import { extractErrorMessage } from '@/lib/error-utils';
-import { triggerSelectionHaptic, triggerSuccessHaptic } from '@/lib/haptics';
+import { triggerSuccessHaptic } from '@/lib/haptics';
 import { broadcastPropertySync } from '@/lib/realtime-sync';
 import { supabase } from '@/lib/supabase';
 import { formatGateEventTimestamp, formatRoomLabel } from '@/lib/ux-utils';
@@ -78,7 +69,8 @@ interface WhatsAppShareState {
 
 export default function OwnerAnnouncementsScreen() {
   const { user } = useAuth();
-  const { selectedProperty, selectedPropertyId, loadingProperties } = useProperty();
+  const { selectedProperty, selectedPropertyId, loadingProperties } =
+    useProperty();
 
   // Compose state
   const [audience, setAudience] = useState<AnnouncementAudience>('all');
@@ -91,8 +83,12 @@ export default function OwnerAnnouncementsScreen() {
   const [formError, setFormError] = useState<string | null>(null);
 
   // Post-send feedback state
-  const [pushBanner, setPushBanner] = useState<PushConfirmationBanner | null>(null);
-  const [whatsappState, setWhatsappState] = useState<WhatsAppShareState | null>(null);
+  const [pushBanner, setPushBanner] = useState<PushConfirmationBanner | null>(
+    null
+  );
+  const [whatsappState, setWhatsappState] = useState<WhatsAppShareState | null>(
+    null
+  );
 
   // Targets & History state
   const [residents, setResidents] = useState<AnnouncementRecipient[]>([]);
@@ -120,24 +116,27 @@ export default function OwnerAnnouncementsScreen() {
     setLoadingTargets(false);
   }, []);
 
-  const loadHistory = useCallback(async (propertyId: string, forceRefresh = false) => {
-    const seq = ++historySeqRef.current;
-    if (!forceRefresh) {
-      setLoadingHistory(true);
-    }
+  const loadHistory = useCallback(
+    async (propertyId: string, forceRefresh = false) => {
+      const seq = ++historySeqRef.current;
+      if (!forceRefresh) {
+        setLoadingHistory(true);
+      }
 
-    const res = await fetchAnnouncements(propertyId, { forceRefresh });
-    if (seq !== historySeqRef.current) return;
+      const res = await fetchAnnouncements(propertyId, { forceRefresh });
+      if (seq !== historySeqRef.current) return;
 
-    if (res.ok) {
-      setAnnouncements(res.data);
-      setHistoryError(null);
-    } else {
-      setHistoryError(res.error.message);
-    }
-    setLoadingHistory(false);
-    setRefreshing(false);
-  }, []);
+      if (res.ok) {
+        setAnnouncements(res.data);
+        setHistoryError(null);
+      } else {
+        setHistoryError(res.error.message);
+      }
+      setLoadingHistory(false);
+      setRefreshing(false);
+    },
+    []
+  );
 
   const refreshAll = useCallback(
     async (forceRefresh: boolean) => {
@@ -192,7 +191,10 @@ export default function OwnerAnnouncementsScreen() {
   const recipientCount = useMemo(() => {
     if (audience === 'all') return residents.length;
     if (!effectiveRoomNumber) return 0;
-    return rooms.find((r) => r.roomNumber === effectiveRoomNumber)?.residentCount ?? 0;
+    return (
+      rooms.find((r) => r.roomNumber === effectiveRoomNumber)?.residentCount ??
+      0
+    );
   }, [audience, residents.length, effectiveRoomNumber, rooms]);
 
   const whatsappRecipientsWithPhone = useMemo(() => {
@@ -301,7 +303,9 @@ export default function OwnerAnnouncementsScreen() {
     }
   };
 
-  const handleOpenWhatsAppRecipient = async (recipient: WhatsAppRecipientLink) => {
+  const handleOpenWhatsAppRecipient = async (
+    recipient: WhatsAppRecipientLink
+  ) => {
     if (!recipient.url) return;
     try {
       await Linking.openURL(recipient.url);
@@ -348,7 +352,7 @@ export default function OwnerAnnouncementsScreen() {
   }, []);
 
   const renderAnnouncementItem = useCallback(
-    ({ item }: { item: (typeof announcements)[number] }) => {
+    ({ item }: { item: AnnouncementItem }) => {
       const audienceLabel =
         item.audience === 'room' && item.roomNumber
           ? formatRoomLabel(item.roomNumber)
@@ -360,7 +364,7 @@ export default function OwnerAnnouncementsScreen() {
         <View style={styles.historyCard}>
           <View style={styles.historyTopRow}>
             <Text style={styles.historyTitle}>{item.title}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={styles.historyTopRight}>
               {timeLabel ? (
                 <Text style={styles.historyTimestamp}>{timeLabel}</Text>
               ) : null}
@@ -390,8 +394,9 @@ export default function OwnerAnnouncementsScreen() {
               />
             </View>
             <Text style={styles.historyRecipientCount}>
-              {`${item.recipientCount} ${item.recipientCount === 1 ? 'recipient' : 'recipients'
-                }`}
+              {`${item.recipientCount} ${
+                item.recipientCount === 1 ? 'recipient' : 'recipients'
+              }`}
             </Text>
           </View>
         </View>
@@ -401,7 +406,7 @@ export default function OwnerAnnouncementsScreen() {
   );
 
   const announcementKeyExtractor = useCallback(
-    (item: (typeof announcements)[number]) => item.id,
+    (item: AnnouncementItem) => item.id,
     []
   );
 
@@ -430,7 +435,9 @@ export default function OwnerAnnouncementsScreen() {
           </View>
         ) : (
           <FlatList
-            data={loadingHistory && announcements.length === 0 ? [] : announcements}
+            data={
+              loadingHistory && announcements.length === 0 ? [] : announcements
+            }
             keyExtractor={announcementKeyExtractor}
             renderItem={renderAnnouncementItem}
             contentContainerStyle={styles.scrollContent}
@@ -454,111 +461,53 @@ export default function OwnerAnnouncementsScreen() {
                   subtitle="Push alerts & WhatsApp drafts for residents"
                   badgeLabel={`${announcements.length} sent`}
                   badgeTone="info"
-                  style={{ marginBottom: 4 }}
+                  style={styles.heroCardSpacing}
                 />
 
-                {/* Inline Push Confirmation Banner */}
                 {pushBanner && (
                   <View style={styles.confirmationBanner}>
                     <CheckCircle2
                       size={18}
                       color={OwnerTheme.colors.success}
-                      style={{ marginTop: 1 }}
+                      style={styles.confirmationIcon}
                     />
                     <View style={styles.confirmationTextCol}>
                       <Text style={styles.confirmationTitle}>
-                        {`Sent "${pushBanner.title}" to ${pushBanner.recipientCount} ${pushBanner.recipientCount === 1 ? 'resident' : 'residents'
-                          }`}
+                        {`Sent "${pushBanner.title}" to ${pushBanner.recipientCount} ${
+                          pushBanner.recipientCount === 1
+                            ? 'resident'
+                            : 'residents'
+                        }`}
                       </Text>
                       {pushBanner.pushDeliveredVia === 'local_fallback' && (
                         <Text style={styles.fallbackNote}>
-                          Saved with local fallback: remote push delivery is unavailable right now,
-                          so live device push notifications could not be dispatched.
+                          Saved with local fallback: remote push delivery is
+                          unavailable right now, so live device push
+                          notifications could not be dispatched.
                         </Text>
                       )}
                     </View>
                   </View>
                 )}
 
-                {/* WhatsApp Recipients Action Section */}
                 {whatsappState && (
-                  <View style={styles.card}>
-                    <View style={styles.whatsappHeaderRow}>
-                      <View style={styles.whatsappHeaderLeft}>
-                        <MessageCircle size={17} color={OwnerTheme.colors.success} />
-                        <Text style={styles.cardTitle}>WhatsApp Recipients</Text>
-                      </View>
-                      <StatusBadge
-                        label={`${whatsappState.recipientCount} matched`}
-                        variant="success"
-                        size="sm"
-                      />
-                    </View>
-
-                    <Text style={styles.whatsappSubtext}>
-                      Tap a resident to message on WhatsApp.
-                    </Text>
-
-                    {whatsappRecipientsWithPhone.length > 0 ? (
-                      <View style={styles.recipientList}>
-                        {whatsappRecipientsWithPhone.map((recipient, idx) => (
-                          <View
-                            key={recipient.id}
-                            style={[
-                              styles.recipientRow,
-                              idx === whatsappRecipientsWithPhone.length - 1 &&
-                              styles.recipientRowLast,
-                            ]}>
-                            <View style={styles.recipientInfo}>
-                              <Text style={styles.recipientName} numberOfLines={1}>
-                                {recipient.fullName}
-                              </Text>
-                              {recipient.phoneNumber && (
-                                <Text style={styles.recipientPhone}>{recipient.phoneNumber}</Text>
-                              )}
-                            </View>
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Send WhatsApp to ${recipient.fullName}`}
-                              onPress={() => void handleOpenWhatsAppRecipient(recipient)}
-                              style={({ pressed }) => [
-                                styles.whatsappChipBtn,
-                                pressed && { opacity: 0.8 },
-                              ]}>
-                              <ExternalLink size={13} color={OwnerTheme.colors.success} />
-                              <Text style={styles.whatsappChipBtnText}>Message</Text>
-                            </Pressable>
-                          </View>
-                        ))}
-                      </View>
-                    ) : (
-                      <Text style={styles.inlineHint}>
-                        None of the matched residents have a valid phone number on file for 1-tap
-                        WhatsApp links.
-                      </Text>
-                    )}
-
-                    <PrimaryButton
-                      label="Share to PG WhatsApp Group"
-                      icon={MessageCircle}
-                      onPress={() => void handleOpenWhatsAppGroupShare()}
-                      style={styles.shareAgainBtn}
-                    />
-
-                    <SecondaryButton
-                      label="Share via Other Apps"
-                      icon={Share2}
-                      onPress={handleShareBroadcastAgain}
-                      style={styles.shareAgainBtn}
-                    />
-                  </View>
+                  <WhatsAppRecipientsCard
+                    recipientCount={whatsappState.recipientCount}
+                    recipientsWithPhone={whatsappRecipientsWithPhone}
+                    onOpenRecipient={(r) => void handleOpenWhatsAppRecipient(r)}
+                    onShareGroup={() => void handleOpenWhatsAppGroupShare()}
+                    onShareOtherApps={() => void handleShareBroadcastAgain()}
+                  />
                 )}
 
-                {/* Announcement History Section */}
                 <SectionHeader
                   title="Announcement History"
-                  meta={announcements.length > 0 ? `${announcements.length}` : undefined}
-                  style={{ marginTop: 6, marginBottom: 4 }}
+                  meta={
+                    announcements.length > 0
+                      ? `${announcements.length}`
+                      : undefined
+                  }
+                  style={styles.sectionHeaderSpacing}
                 />
 
                 {historyError && announcements.length > 0 && (
@@ -599,231 +548,43 @@ export default function OwnerAnnouncementsScreen() {
         />
       )}
 
-      <BottomSheetModal
+      <AnnouncementComposeSheet
         visible={composeVisible}
+        propertyName={selectedProperty?.name}
+        sending={sending}
+        audience={audience}
+        residentsCount={residents.length}
+        rooms={rooms}
+        loadingTargets={loadingTargets}
+        effectiveRoomNumber={effectiveRoomNumber}
+        channel={channel}
+        title={title}
+        message={message}
+        formError={formError}
+        sendButtonLabel={sendButtonLabel}
         onClose={() => setComposeVisible(false)}
-        title="Broadcast Notice"
-        subtitle={selectedProperty?.name || 'Notify residents'}
-        disabled={sending}
-        maxHeight="90%">
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingBottom: 12 }}>
-          {/* Audience Selector */}
-          <Text style={styles.fieldLabel}>Audience</Text>
-          <View style={styles.toggleRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: audience === 'all' }}
-              onPress={() => {
-                triggerSelectionHaptic();
-                setAudience('all');
-                setFormError(null);
-              }}
-              style={[
-                styles.togglePill,
-                audience === 'all' && styles.togglePillActive,
-              ]}>
-              <Users
-                size={15}
-                color={
-                  audience === 'all'
-                    ? OwnerTheme.colors.primary
-                    : OwnerTheme.colors.textSecondary
-                }
-              />
-              <Text
-                style={[
-                  styles.togglePillText,
-                  audience === 'all' && styles.togglePillTextActive,
-                ]}>
-                All residents ({residents.length})
-              </Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: audience === 'room' }}
-              onPress={() => {
-                triggerSelectionHaptic();
-                setAudience('room');
-                if (!selectedRoom && rooms[0]) {
-                  setSelectedRoom(rooms[0].roomNumber);
-                }
-                setFormError(null);
-              }}
-              style={[
-                styles.togglePill,
-                audience === 'room' && styles.togglePillActive,
-              ]}>
-              <Building2
-                size={15}
-                color={
-                  audience === 'room'
-                    ? OwnerTheme.colors.primary
-                    : OwnerTheme.colors.textSecondary
-                }
-              />
-              <Text
-                style={[
-                  styles.togglePillText,
-                  audience === 'room' && styles.togglePillTextActive,
-                ]}>
-                Single room
-              </Text>
-            </Pressable>
-          </View>
-
-          {/* Room Chips when Single room is active */}
-          {audience === 'room' && (
-            <View style={styles.roomPickerBox}>
-              <Text style={styles.roomPickerLabel}>Select Room</Text>
-              {loadingTargets && rooms.length === 0 ? (
-                <Text style={styles.inlineHint}>Loading rooms...</Text>
-              ) : rooms.length === 0 ? (
-                <Text style={styles.inlineHint}>
-                  No active rooms found for this property yet.
-                </Text>
-              ) : (
-                <View style={styles.roomChipsWrap}>
-                  {rooms.map((room) => {
-                    const isSelected = effectiveRoomNumber === room.roomNumber;
-                    return (
-                      <Pressable
-                        key={room.roomNumber}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: isSelected }}
-                        onPress={() => {
-                          triggerSelectionHaptic();
-                          setSelectedRoom(room.roomNumber);
-                          setFormError(null);
-                        }}
-                        style={[
-                          styles.roomChip,
-                          isSelected && styles.roomChipActive,
-                        ]}>
-                        <Text
-                          style={[
-                            styles.roomChipText,
-                            isSelected && styles.roomChipTextActive,
-                          ]}>
-                          {`${room.label} (${room.residentCount})`}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-          )}
-
-          {/* Channel Selector */}
-          <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Delivery Channel</Text>
-          <View style={styles.toggleRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: channel === 'push' }}
-              onPress={() => {
-                triggerSelectionHaptic();
-                setChannel('push');
-              }}
-              style={[
-                styles.togglePill,
-                channel === 'push' && styles.togglePillActive,
-              ]}>
-              <Bell
-                size={15}
-                color={
-                  channel === 'push'
-                    ? OwnerTheme.colors.primary
-                    : OwnerTheme.colors.textSecondary
-                }
-              />
-              <Text
-                style={[
-                  styles.togglePillText,
-                  channel === 'push' && styles.togglePillTextActive,
-                ]}>
-                Push notification
-              </Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: channel === 'whatsapp' }}
-              onPress={() => {
-                triggerSelectionHaptic();
-                setChannel('whatsapp');
-              }}
-              style={[
-                styles.togglePill,
-                channel === 'whatsapp' && styles.togglePillActive,
-              ]}>
-              <MessageCircle
-                size={15}
-                color={
-                  channel === 'whatsapp'
-                    ? OwnerTheme.colors.primary
-                    : OwnerTheme.colors.textSecondary
-                }
-              />
-              <Text
-                style={[
-                  styles.togglePillText,
-                  channel === 'whatsapp' && styles.togglePillTextActive,
-                ]}>
-                WhatsApp
-              </Text>
-            </Pressable>
-          </View>
-
-          {/* Title Input */}
-          <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Title *</Text>
-          <TextInput
-            style={styles.input}
-            value={title}
-            onChangeText={(val) => {
-              setTitle(val);
-              if (formError) setFormError(null);
-            }}
-            placeholder="e.g., Water Tank Cleaning Tomorrow"
-            placeholderTextColor={OwnerTheme.colors.textMuted}
-            maxLength={120}
-            returnKeyType="next"
-            editable={!sending}
-          />
-
-          {/* Message Input */}
-          <Text style={[styles.fieldLabel, { marginTop: 12 }]}>Message *</Text>
-          <TextInput
-            style={[styles.input, styles.textArea]}
-            value={message}
-            onChangeText={(val) => {
-              setMessage(val);
-              if (formError) setFormError(null);
-            }}
-            placeholder="Write your notice for residents..."
-            placeholderTextColor={OwnerTheme.colors.textMuted}
-            multiline
-            numberOfLines={4}
-            textAlignVertical="top"
-            maxLength={1000}
-            editable={!sending}
-          />
-
-          {formError && <ErrorState message={formError} style={styles.formError} />}
-
-          <PrimaryButton
-            label={sendButtonLabel}
-            icon={channel === 'push' ? Send : MessageCircle}
-            loading={sending}
-            disabled={sending}
-            onPress={handleSend}
-            style={styles.sendBtn}
-          />
-        </ScrollView>
-      </BottomSheetModal>
+        onSelectAudience={(next) => {
+          setAudience(next);
+          if (next === 'room' && !selectedRoom && rooms[0]) {
+            setSelectedRoom(rooms[0].roomNumber);
+          }
+          setFormError(null);
+        }}
+        onSelectRoom={(roomNum) => {
+          setSelectedRoom(roomNum);
+          setFormError(null);
+        }}
+        onSelectChannel={setChannel}
+        onChangeTitle={(val) => {
+          setTitle(val);
+          if (formError) setFormError(null);
+        }}
+        onChangeMessage={(val) => {
+          setMessage(val);
+          if (formError) setFormError(null);
+        }}
+        onSend={() => void handleSend()}
+      />
     </SafeAreaView>
   );
 }
@@ -844,140 +605,12 @@ const styles = StyleSheet.create({
     width: '100%',
     alignSelf: 'center',
   },
-  card: {
-    backgroundColor: OwnerTheme.colors.card,
-    borderRadius: OwnerTheme.radius.card,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    padding: OwnerTheme.spacing.lg,
-    ...OwnerTheme.shadow,
+  heroCardSpacing: {
+    marginBottom: 4,
   },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 14,
-  },
-  cardHeaderIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: OwnerTheme.radius.sm,
-    backgroundColor: OwnerTheme.colors.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardHeaderTextWrap: {
-    flex: 1,
-  },
-  cardTitle: {
-    ...OwnerTheme.typography.cardHeading,
-  },
-  cardSubtitle: {
-    ...OwnerTheme.typography.supporting,
-    marginTop: 1,
-  },
-  fieldLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: OwnerTheme.colors.textSecondary,
-    marginBottom: 6,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  togglePill: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderRadius: OwnerTheme.radius.md,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    backgroundColor: OwnerTheme.colors.surfaceElevated,
-  },
-  togglePillActive: {
-    borderColor: OwnerTheme.colors.primary,
-    backgroundColor: OwnerTheme.colors.primaryLight,
-  },
-  togglePillText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: OwnerTheme.colors.textSecondary,
-  },
-  togglePillTextActive: {
-    color: OwnerTheme.colors.primaryDark,
-  },
-  roomPickerBox: {
-    marginTop: 10,
-    padding: 12,
-    borderRadius: OwnerTheme.radius.md,
-    backgroundColor: OwnerTheme.colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.borderLight,
-  },
-  roomPickerLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: OwnerTheme.colors.textSecondary,
-    marginBottom: 8,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  roomChipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  roomChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: OwnerTheme.radius.full,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    backgroundColor: OwnerTheme.colors.surface,
-  },
-  roomChipActive: {
-    borderColor: OwnerTheme.colors.primary,
-    backgroundColor: OwnerTheme.colors.primaryLight,
-  },
-  roomChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: OwnerTheme.colors.textSecondary,
-  },
-  roomChipTextActive: {
-    color: OwnerTheme.colors.primaryDark,
-    fontWeight: '700',
-  },
-  inlineHint: {
-    fontSize: 12,
-    color: OwnerTheme.colors.textSecondary,
-    lineHeight: 17,
-  },
-  input: {
-    backgroundColor: OwnerTheme.colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    borderRadius: OwnerTheme.radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: OwnerTheme.colors.textPrimary,
-  },
-  textArea: {
-    minHeight: 100,
-    paddingTop: 10,
-  },
-  formError: {
-    marginTop: 10,
-    marginBottom: 0,
-  },
-  sendBtn: {
-    marginTop: 14,
+  sectionHeaderSpacing: {
+    marginTop: 6,
+    marginBottom: 4,
   },
   confirmationBanner: {
     flexDirection: 'row',
@@ -988,6 +621,9 @@ const styles = StyleSheet.create({
     borderColor: '#86EFAC',
     borderRadius: OwnerTheme.radius.md,
     padding: 12,
+  },
+  confirmationIcon: {
+    marginTop: 1,
   },
   confirmationTextCol: {
     flex: 1,
@@ -1002,73 +638,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: OwnerTheme.colors.textPrimary,
     lineHeight: 17,
-  },
-  whatsappHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 6,
-  },
-  whatsappHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  whatsappSubtext: {
-    fontSize: 12,
-    color: OwnerTheme.colors.textSecondary,
-    lineHeight: 17,
-    marginBottom: 10,
-  },
-  recipientList: {
-    borderTopWidth: 1,
-    borderTopColor: OwnerTheme.colors.borderLight,
-  },
-  recipientRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: OwnerTheme.colors.borderLight,
-    gap: 10,
-  },
-  recipientRowLast: {
-    borderBottomWidth: 0,
-  },
-  recipientInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  recipientName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: OwnerTheme.colors.textPrimary,
-  },
-  recipientPhone: {
-    fontSize: 12,
-    color: OwnerTheme.colors.textSecondary,
-    marginTop: 1,
-  },
-  whatsappChipBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: OwnerTheme.radius.full,
-    backgroundColor: OwnerTheme.colors.successLight,
-    borderWidth: 1,
-    borderColor: '#86EFAC',
-  },
-  whatsappChipBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: OwnerTheme.colors.success,
-  },
-  shareAgainBtn: {
-    marginTop: 10,
   },
   historyList: {
     gap: 10,
@@ -1087,6 +656,11 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  historyTopRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   historyTitle: {
     flex: 1,

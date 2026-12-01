@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Modal,
   Platform,
@@ -8,58 +7,41 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import {
+  Bell,
   Building2,
   ChevronRight,
+  Disc3,
   LogOut,
-  Bell,
   ShieldCheck,
   UserCog,
-  Disc3,
-  Minus,
-  Plus,
   X,
 } from 'lucide-react-native';
 
+import { BiometricSettingsRow } from '@/components/biometric-settings-row';
+import { SettingsComplianceSection } from '@/components/settings-compliance-section';
+import { OwnerHeader } from '@/components/ui/owner';
+import { OwnerWashingMachinesSheet } from '@/components/washing-machine/OwnerWashingMachinesSheet';
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useProperty } from '@/context/property-context';
-import { useToast } from '@/context/toast-context';
-import { supabase } from '@/lib/supabase';
 import { isDeveloperAccessAllowed } from '@/lib/dev-tasks';
-import { extractErrorMessage } from '@/lib/error-utils';
-import { BottomSheetModal } from '@/components/ui/bottom-sheet-modal';
-import { OwnerHeader } from '@/components/ui/owner';
-import { BiometricSettingsRow } from '@/components/biometric-settings-row';
-import { SettingsComplianceSection } from '@/components/settings-compliance-section';
-import {
-  useOwnerDashboardQuery,
-  useOwnerReleaseWmMutation,
-  useOwnerSetWmOutOfOrderMutation,
-} from '@/hooks/use-dashboards';
-
-interface WashingMachineRow {
-  id: string;
-  machine_number: number;
-  machine_name: string | null;
-}
-
-const getWmNamesStorageKey = (propertyId: string) =>
-  `@pgwala_wm_names:${propertyId}`;
 
 export default function OwnerSettingsScreen() {
   const { user, profile, signOut } = useAuth();
   const { selectedProperty, properties } = useProperty();
-  const { showToast } = useToast();
   const colors = OwnerTheme.colors;
+
   const [ownerInfoVisible, setOwnerInfoVisible] = useState(false);
+  const [wmModalVisible, setWmModalVisible] = useState(false);
+  const [wmCount, setWmCount] = useState<number>(2);
+  const [wmCountLoading, setWmCountLoading] = useState(false);
+
   const devTapCountRef = useRef(0);
   const devTapResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -87,298 +69,10 @@ export default function OwnerSettingsScreen() {
     }, 3000);
   }, [user?.email]);
 
-  const [wmModalVisible, setWmModalVisible] = useState(false);
-  const [wmModalTab, setWmModalTab] = useState<'live' | 'configure'>('live');
-  const [wmCount, setWmCount] = useState<number>(2);
-  const [initialWmCount, setInitialWmCount] = useState<number>(2);
-  const [wmNames, setWmNames] = useState<Record<number, string>>({
-    1: 'Washing Machine 1',
-    2: 'Washing Machine 2',
-  });
-  const [wmCountLoading, setWmCountLoading] = useState(false);
-  const [savingWm, setSavingWm] = useState(false);
-
-  const selectedPropertyId = selectedProperty?.id ?? null;
-
-  const dashboardQuery = useOwnerDashboardQuery(
-    selectedPropertyId,
-    Boolean(selectedPropertyId) && wmModalVisible
-  );
-  const releaseWmMutation = useOwnerReleaseWmMutation();
-  const outOfOrderWmMutation = useOwnerSetWmOutOfOrderMutation();
-
-  const wmUnits = dashboardQuery.data?.wmUnits ?? [];
-  const wmSummary = dashboardQuery.data?.wmSummary ?? {
-    totalCount: wmCount,
-    inUseCount: 0,
-    freeCount: wmCount,
-    outOfOrderCount: 0,
-  };
-  const outOfOrderCount =
-    wmSummary.outOfOrderCount ??
-    wmUnits.filter((u) => u.status === 'out_of_order').length;
-  const busyMachineId = releaseWmMutation.isPending
-    ? releaseWmMutation.variables.machineId
-    : outOfOrderWmMutation.isPending
-      ? outOfOrderWmMutation.variables.machineId
-      : null;
-
-  const handleOwnerReleaseWm = (machineId: string, machineName: string) => {
-    if (!selectedPropertyId) return;
-    Alert.alert(
-      'Free Up Machine',
-      `Are you sure you want to free up ${machineName}? This will end the current resident's session.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Free Up',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await releaseWmMutation.mutateAsync({
-                propertyId: selectedPropertyId,
-                machineId,
-              });
-            } catch (err) {
-              Alert.alert(
-                'Error',
-                err instanceof Error ? err.message : 'Failed to release washing machine.'
-              );
-            }
-          },
-        },
-      ]
-    );
-  };
-
-  const handleOwnerSetOutOfOrder = (
-    machineId: string,
-    machineName: string,
-    outOfOrder: boolean,
-    isInUse: boolean
-  ) => {
-    if (!selectedPropertyId) return;
-    const applyChange = async () => {
-      try {
-        await outOfOrderWmMutation.mutateAsync({
-          propertyId: selectedPropertyId,
-          machineId,
-          outOfOrder,
-        });
-      } catch (err) {
-        Alert.alert(
-          'Error',
-          err instanceof Error
-            ? err.message
-            : 'Failed to update washing machine status.'
-        );
-      }
-    };
-    if (outOfOrder) {
-      Alert.alert(
-        'Mark Out of Order',
-        `Mark ${machineName} as out of order?${isInUse ? " This will end the current resident's session." : ''}`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Mark Out of Order', style: 'destructive', onPress: applyChange },
-        ]
-      );
-      return;
-    }
-    void applyChange();
-  };
-
-  const fetchWmDataForProperty = useCallback(async (propertyId: string) => {
-    let storedNames: Record<string, string> = {};
-    try {
-      const raw = await AsyncStorage.getItem(getWmNamesStorageKey(propertyId));
-      if (raw) {
-        storedNames = JSON.parse(raw) as Record<string, string>;
-      }
-    } catch {
-      // Ignore AsyncStorage read errors
-    }
-
-    const { data, count, error } = await supabase
-      .from('washing_machines')
-      .select('id, machine_number, machine_name', { count: 'exact' })
-      .eq('property_id', propertyId)
-      .eq('is_active', true)
-      .order('machine_number', { ascending: true });
-
-    if (error) return null;
-
-    const rows = (data ?? []) as WashingMachineRow[];
-    const resolvedCount =
-      rows.length > 0
-        ? rows.length
-        : typeof count === 'number' && count > 0
-          ? count
-          : 2;
-
-    const nextNames: Record<number, string> = {};
-    for (const [k, v] of Object.entries(storedNames)) {
-      const parsedNum = Number(k);
-      if (Number.isInteger(parsedNum) && parsedNum >= 1 && v?.trim()) {
-        nextNames[parsedNum] = v.trim();
-      }
-    }
-
-    for (const row of rows) {
-      const defaultLabel = `Washing Machine ${row.machine_number}`;
-      const dbName = row.machine_name?.trim();
-      const fallbackName = storedNames[String(row.machine_number)]?.trim();
-      nextNames[row.machine_number] =
-        dbName && dbName !== defaultLabel
-          ? dbName
-          : fallbackName || dbName || defaultLabel;
-    }
-
-    for (let num = 1; num <= resolvedCount; num++) {
-      if (!nextNames[num]) {
-        nextNames[num] = `Washing Machine ${num}`;
-      }
-    }
-
-    return { resolvedCount, nextNames };
+  const handleWmCountChanged = useCallback((count: number, loading: boolean) => {
+    setWmCount(count);
+    setWmCountLoading(loading);
   }, []);
-
-  const loadWmData = useCallback(async () => {
-    if (!selectedPropertyId) return;
-    try {
-      setWmCountLoading(true);
-      const res = await fetchWmDataForProperty(selectedPropertyId);
-      if (res) {
-        setWmCount(res.resolvedCount);
-        setInitialWmCount(res.resolvedCount);
-        setWmNames(res.nextNames);
-      }
-    } catch {
-      // Graceful fallback
-    } finally {
-      setWmCountLoading(false);
-    }
-  }, [fetchWmDataForProperty, selectedPropertyId]);
-
-  useEffect(() => {
-    if (!selectedPropertyId) return;
-    let active = true;
-    (async () => {
-      try {
-        const res = await fetchWmDataForProperty(selectedPropertyId);
-        if (!active || !res) return;
-        setWmCount(res.resolvedCount);
-        setInitialWmCount(res.resolvedCount);
-        setWmNames(res.nextNames);
-      } catch {
-        // Graceful fallback
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [fetchWmDataForProperty, selectedPropertyId]);
-
-  const openWmModal = () => {
-    setWmModalVisible(true);
-    void loadWmData();
-  };
-
-  const executeSaveWmCount = async () => {
-    if (!selectedProperty?.id) return;
-    try {
-      setSavingWm(true);
-
-      // Build finalized names for units 1..wmCount
-      const finalizedNames: Record<string, string> = {};
-      for (let num = 1; num <= wmCount; num++) {
-        const rawName = (wmNames[num] ?? '').trim();
-        finalizedNames[String(num)] = rawName || `Washing Machine ${num}`;
-      }
-
-      // 1. Update unit count via authoritative RPC first (since increasing count resets names on server)
-      const { data, error } = await supabase.rpc('set_property_wm_count', {
-        p_property_id: selectedProperty.id,
-        p_count: wmCount,
-      });
-      if (error) throw error;
-      if (data && !data.success) throw new Error(data.error);
-
-      // 2. Persist custom machine names to AsyncStorage fallback
-      try {
-        await AsyncStorage.setItem(
-          getWmNamesStorageKey(selectedProperty.id),
-          JSON.stringify(finalizedNames)
-        );
-      } catch {
-        // Non-fatal fallback
-      }
-
-      // 3. Persist custom machine names to washing_machines.machine_name
-      await Promise.all(
-        Array.from({ length: wmCount }, (_, idx) => idx + 1).map(async (num) => {
-          const machineName = finalizedNames[String(num)];
-          const { error: updateErr } = await supabase
-            .from('washing_machines')
-            .update({ machine_name: machineName })
-            .eq('property_id', selectedProperty.id)
-            .eq('machine_number', num);
-
-          if (updateErr) {
-            console.warn(
-              `[OwnerSettings] Failed to update name for machine ${num}:`,
-              updateErr.message
-            );
-          }
-        })
-      );
-
-      setWmModalVisible(false);
-      showToast(data?.message || `Configured ${wmCount} washing machines.`);
-      await loadWmData();
-    } catch (err: unknown) {
-      Alert.alert(
-        'Update Failed',
-        extractErrorMessage(err, 'Could not update washing machine capacity.')
-      );
-    } finally {
-      setSavingWm(false);
-    }
-  };
-
-  const handleSaveWmCount = () => {
-    if (!selectedProperty?.id || savingWm) return;
-
-    if (wmCount < initialWmCount) {
-      const removed = initialWmCount - wmCount;
-      const message = `Reducing capacity from ${initialWmCount} to ${wmCount} unit${wmCount === 1 ? '' : 's'} will deactivate ${removed} washing machine${removed === 1 ? '' : 's'}. Are you sure you want to continue?`;
-
-      if (Platform.OS === 'web') {
-        const confirmed =
-          typeof window !== 'undefined' && typeof window.confirm === 'function'
-            ? window.confirm(message)
-            : true;
-        if (confirmed) {
-          void executeSaveWmCount();
-        }
-        return;
-      }
-
-      Alert.alert('Reduce Machine Capacity?', message, [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reduce & Save',
-          style: 'destructive',
-          onPress: () => {
-            void executeSaveWmCount();
-          },
-        },
-      ]);
-      return;
-    }
-
-    void executeSaveWmCount();
-  };
 
   const handleLogout = async () => {
     if (Platform.OS === 'web') {
@@ -413,8 +107,6 @@ export default function OwnerSettingsScreen() {
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   };
 
-  const unitNumbers = Array.from({ length: wmCount }, (_, idx) => idx + 1);
-
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.background }]}>
@@ -425,18 +117,13 @@ export default function OwnerSettingsScreen() {
       />
 
       <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          { flex: undefined, paddingBottom: 40 },
-        ]}
+        contentContainerStyle={styles.scrollContainer}
         showsVerticalScrollIndicator={false}>
-        {/* Profile Card Header (Read-only Info Modal) */}
         <Pressable
           accessibilityRole="button"
           style={({ pressed }) => [
             styles.profileCard,
-            { backgroundColor: '#0F172A', borderColor: '#0F172A', borderRadius: 18 },
-            pressed && { opacity: 0.9 },
+            pressed && styles.profileCardPressed,
           ]}
           onPress={() => setOwnerInfoVisible(true)}>
           <View style={styles.avatarCircle}>
@@ -445,12 +132,10 @@ export default function OwnerSettingsScreen() {
             </Text>
           </View>
           <View style={styles.profileInfo}>
-            <Text style={[styles.profileName, { color: '#FFFFFF' }]}>
+            <Text style={styles.profileName}>
               {profile?.full_name || 'PG Owner'}
             </Text>
-            <Text
-              style={[styles.profileSubtitle, { color: '#94A3B8' }]}
-              numberOfLines={1}>
+            <Text style={styles.profileSubtitle} numberOfLines={1}>
               {profile?.phone_number || user?.email || 'Owner Account'}
             </Text>
           </View>
@@ -516,10 +201,7 @@ export default function OwnerSettingsScreen() {
                 styles.settingsRow,
                 pressed && styles.rowPressed,
               ]}
-              onPress={() => {
-                setWmModalTab('live');
-                void openWmModal();
-              }}>
+              onPress={() => setWmModalVisible(true)}>
               <View
                 style={[
                   styles.iconWrap,
@@ -562,7 +244,7 @@ export default function OwnerSettingsScreen() {
               <View style={styles.rowContent}>
                 <Text style={styles.rowTitle}>Notifications & Alerts</Text>
                 <Text style={styles.rowSubtitle}>
-                  Non-college exits, evening hours & rate limits
+                  Push notifications & quiet hours
                 </Text>
               </View>
               <ChevronRight size={18} color={OwnerTheme.colors.textMuted} />
@@ -620,9 +302,7 @@ export default function OwnerSettingsScreen() {
           </View>
         </View>
 
-        <Pressable
-          accessibilityRole="text"
-          onPress={handleVersionFooterTap}>
+        <Pressable accessibilityRole="text" onPress={handleVersionFooterTap}>
           <Text style={[styles.versionText, { color: colors.textMuted }]}>
             PGwala v{Constants.expoConfig?.version || '1.0.0'} • Owner Portal
           </Text>
@@ -643,286 +323,46 @@ export default function OwnerSettingsScreen() {
           />
           <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
             <View style={styles.modalHeader}>
-              <Text
-                style={[styles.modalTitle, { color: colors.textPrimary }]}>
+              <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
                 Owner Information
               </Text>
-              <Pressable
-                hitSlop={8}
-                onPress={() => setOwnerInfoVisible(false)}>
+              <Pressable hitSlop={8} onPress={() => setOwnerInfoVisible(false)}>
                 <X size={20} color={colors.textSecondary} />
               </Pressable>
             </View>
-            <View style={{ gap: 10, marginTop: 12 }}>
+            <View style={styles.infoList}>
               <View>
-                <Text
-                  style={[styles.rowSubtitle, { color: colors.textSecondary }]}>
-                  Full Name
-                </Text>
-                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>
+                <Text style={styles.rowSubtitle}>Full Name</Text>
+                <Text style={styles.rowTitle}>
                   {profile?.full_name || 'PG Owner'}
                 </Text>
               </View>
               <View>
-                <Text
-                  style={[styles.rowSubtitle, { color: colors.textSecondary }]}>
-                  Email
-                </Text>
-                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>
-                  {user?.email || '—'}
-                </Text>
+                <Text style={styles.rowSubtitle}>Email</Text>
+                <Text style={styles.rowTitle}>{user?.email || '—'}</Text>
               </View>
               <View>
-                <Text
-                  style={[styles.rowSubtitle, { color: colors.textSecondary }]}>
-                  Phone
-                </Text>
-                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>
+                <Text style={styles.rowSubtitle}>Phone</Text>
+                <Text style={styles.rowTitle}>
                   {profile?.phone_number || 'Not added'}
                 </Text>
               </View>
               <View>
-                <Text
-                  style={[styles.rowSubtitle, { color: colors.textSecondary }]}>
-                  Properties Managed
-                </Text>
-                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>
-                  {properties.length}
-                </Text>
+                <Text style={styles.rowSubtitle}>Properties Managed</Text>
+                <Text style={styles.rowTitle}>{properties.length}</Text>
               </View>
             </View>
           </View>
         </View>
       </Modal>
 
-      {/* Unified Washing Machines Bottom Sheet (Live Status + Configure) */}
-      <BottomSheetModal
+      <OwnerWashingMachinesSheet
         visible={wmModalVisible}
+        propertyId={selectedProperty?.id ?? null}
+        propertyName={selectedProperty?.name}
         onClose={() => setWmModalVisible(false)}
-        title="Washing Machines"
-        subtitle={selectedProperty?.name || 'Active Property'}
-        disabled={savingWm}
-        maxHeight="88%">
-            {/* Unified Tab Switcher */}
-            <View style={styles.wmTabRow}>
-              <Pressable
-                style={[
-                  styles.wmTabBtn,
-                  wmModalTab === 'live' && styles.wmTabBtnActive,
-                ]}
-                onPress={() => setWmModalTab('live')}>
-                <Text
-                  style={[
-                    styles.wmTabText,
-                    wmModalTab === 'live' && styles.wmTabTextActive,
-                  ]}>
-                  Live Status ({wmSummary.inUseCount} active)
-                </Text>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.wmTabBtn,
-                  wmModalTab === 'configure' && styles.wmTabBtnActive,
-                ]}
-                onPress={() => setWmModalTab('configure')}>
-                <Text
-                  style={[
-                    styles.wmTabText,
-                    wmModalTab === 'configure' && styles.wmTabTextActive,
-                  ]}>
-                  Configure ({wmCount})
-                </Text>
-              </Pressable>
-            </View>
-
-            {wmModalTab === 'live' ? (
-              <View style={{ gap: 10 }}>
-                <View style={styles.wmSummaryStrip}>
-                  <Text style={styles.wmSummaryChipFree}>
-                    {wmSummary.freeCount} Free
-                  </Text>
-                  <Text style={styles.wmSummaryChipBusy}>
-                    {wmSummary.inUseCount} In Use
-                  </Text>
-                  {outOfOrderCount > 0 ? (
-                    <Text style={styles.wmSummaryChipOff}>
-                      {outOfOrderCount} Out of Order
-                    </Text>
-                  ) : null}
-                </View>
-
-                <ScrollView
-                  style={{ maxHeight: 300 }}
-                  contentContainerStyle={{ gap: 8 }}
-                  showsVerticalScrollIndicator={false}>
-                  {dashboardQuery.isPending && wmUnits.length === 0 ? (
-                    <View style={{ padding: 20, alignItems: 'center' }}>
-                      <ActivityIndicator size="small" color={OwnerTheme.colors.primary} />
-                    </View>
-                  ) : wmUnits.length === 0 ? (
-                    <Text style={styles.stepperHelpText}>
-                      No washing machine units found. Switch to Configure to set up units.
-                    </Text>
-                  ) : (
-                    wmUnits.map((unit) => {
-                      const isInUse = unit.status === 'in_use';
-                      const isOff = unit.status === 'out_of_order';
-                      const isBusy = busyMachineId === unit.id;
-                      const label = unit.machine_name || `Washing Machine ${unit.machine_number}`;
-                      return (
-                        <View key={unit.id} style={styles.liveUnitCard}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.liveUnitTitle}>{label}</Text>
-                            <Text style={styles.liveUnitSub}>
-                              {isOff
-                                ? 'Out of order'
-                                : isInUse
-                                  ? `In use by ${unit.current_resident_name || 'Resident'}${
-                                      unit.current_resident_room
-                                        ? ` (Room ${unit.current_resident_room})`
-                                        : ''
-                                    }`
-                                  : 'Free and ready'}
-                            </Text>
-                          </View>
-                          <View style={styles.liveUnitActions}>
-                            {isInUse ? (
-                              <Pressable
-                                disabled={isBusy}
-                                style={styles.liveUnitBtnWarn}
-                                onPress={() => handleOwnerReleaseWm(unit.id, label)}>
-                                <Text style={styles.liveUnitBtnWarnText}>Free Up</Text>
-                              </Pressable>
-                            ) : null}
-                            <Pressable
-                              disabled={isBusy}
-                              style={isOff ? styles.liveUnitBtnOk : styles.liveUnitBtnOff}
-                              onPress={() =>
-                                handleOwnerSetOutOfOrder(unit.id, label, !isOff, isInUse)
-                              }>
-                              <Text
-                                style={
-                                  isOff ? styles.liveUnitBtnOkText : styles.liveUnitBtnOffText
-                                }>
-                                {isOff ? 'Mark Working' : 'Out of Order'}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      );
-                    })
-                  )}
-                </ScrollView>
-              </View>
-            ) : (
-              <>
-                <View style={styles.stepperContainer}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Decrease units"
-                    disabled={wmCount <= 1 || savingWm}
-                    style={[
-                      styles.stepperBtn,
-                      (wmCount <= 1 || savingWm) && styles.stepperBtnDisabled,
-                    ]}
-                    onPress={() => setWmCount((prev) => Math.max(1, prev - 1))}>
-                    <Minus
-                      size={22}
-                      color={
-                        wmCount <= 1 ? '#CBD5E1' : OwnerTheme.colors.primary
-                      }
-                    />
-                  </Pressable>
-
-                  <View style={styles.stepperCountBox}>
-                    <Text style={styles.stepperCountText}>{wmCount}</Text>
-                    <Text style={styles.stepperCountLabel}>
-                      {wmCount === 1 ? 'Machine Unit' : 'Machine Units'}
-                    </Text>
-                  </View>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Increase units"
-                    disabled={wmCount >= 20 || savingWm}
-                    style={[
-                      styles.stepperBtn,
-                      (wmCount >= 20 || savingWm) && styles.stepperBtnDisabled,
-                    ]}
-                    onPress={() => {
-                      setWmCount((prev) => {
-                        const next = Math.min(20, prev + 1);
-                        setWmNames((prevNames) =>
-                          prevNames[next]
-                            ? prevNames
-                            : { ...prevNames, [next]: `Washing Machine ${next}` }
-                        );
-                        return next;
-                      });
-                    }}>
-                    <Plus
-                      size={22}
-                      color={
-                        wmCount >= 20 ? '#CBD5E1' : OwnerTheme.colors.primary
-                      }
-                    />
-                  </Pressable>
-                </View>
-
-                <Text style={styles.machineNamesLabel}>Machine Names</Text>
-                <ScrollView
-                  style={styles.machineNamesScroll}
-                  contentContainerStyle={styles.machineNamesList}
-                  nestedScrollEnabled
-                  keyboardShouldPersistTaps="handled"
-                  showsVerticalScrollIndicator>
-                  {unitNumbers.map((num) => (
-                    <View key={num} style={styles.machineNameRow}>
-                      <View style={styles.machineNumberPill}>
-                        <Text style={styles.machineNumberText}>#{num}</Text>
-                      </View>
-                      <TextInput
-                        style={styles.machineNameInput}
-                        value={wmNames[num] ?? `Washing Machine ${num}`}
-                        onChangeText={(val) =>
-                          setWmNames((prev) => ({ ...prev, [num]: val }))
-                        }
-                        placeholder={`Washing Machine ${num}`}
-                        placeholderTextColor={OwnerTheme.colors.textMuted}
-                        editable={!savingWm}
-                        maxLength={40}
-                      />
-                    </View>
-                  ))}
-                </ScrollView>
-
-                <View style={styles.modalActionsRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    style={styles.modalCancelBtn}
-                    disabled={savingWm}
-                    onPress={() => setWmModalVisible(false)}>
-                    <Text style={styles.modalCancelBtnText}>Cancel</Text>
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    style={[
-                      styles.modalSaveBtn,
-                      savingWm && styles.modalSaveBtnDisabled,
-                    ]}
-                    disabled={savingWm}
-                    onPress={handleSaveWmCount}>
-                    {savingWm ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Text style={styles.modalSaveBtnText}>Save Capacity</Text>
-                    )}
-                  </Pressable>
-                </View>
-              </>
-            )}
-      </BottomSheetModal>
+        onCountChanged={handleWmCountChanged}
+      />
     </SafeAreaView>
   );
 }
@@ -932,10 +372,10 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: OwnerTheme.colors.background,
   },
-  container: {
-    flex: 1,
+  scrollContainer: {
     paddingHorizontal: 16,
     paddingTop: 8,
+    paddingBottom: 40,
     maxWidth: 720,
     width: '100%',
     alignSelf: 'center',
@@ -945,12 +385,15 @@ const styles = StyleSheet.create({
   profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: OwnerTheme.radius.card,
+    backgroundColor: '#0F172A',
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
+    borderColor: '#0F172A',
     padding: 14,
     gap: 12,
+  },
+  profileCardPressed: {
+    opacity: 0.9,
   },
   avatarCircle: {
     width: 44,
@@ -972,11 +415,11 @@ const styles = StyleSheet.create({
   profileName: {
     fontSize: 16,
     fontWeight: '700',
-    color: OwnerTheme.colors.textPrimary,
+    color: '#FFFFFF',
   },
   profileSubtitle: {
     fontSize: 13,
-    color: OwnerTheme.colors.textSecondary,
+    color: '#94A3B8',
     marginTop: 2,
   },
   section: {
@@ -1071,263 +514,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: OwnerTheme.colors.textPrimary,
   },
-  modalSubtitle: {
-    fontSize: 12,
-    color: OwnerTheme.colors.textSecondary,
-    marginTop: 2,
-  },
-  stepperHelpText: {
-    fontSize: 13,
-    color: '#64748B',
-    lineHeight: 18,
-    marginVertical: 10,
-  },
-  stepperContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#F8FAFC',
-    borderRadius: OwnerTheme.radius.card,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    marginVertical: 8,
-    gap: 24,
-  },
-  stepperBtn: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: OwnerTheme.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#0284C7',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  stepperBtnDisabled: {
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F1F5F9',
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  stepperCountBox: {
-    alignItems: 'center',
-    minWidth: 90,
-  },
-  stepperCountText: {
-    fontSize: 34,
-    fontWeight: '800',
-    color: OwnerTheme.colors.textPrimary,
-  },
-  stepperCountLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: OwnerTheme.colors.textSecondary,
-    marginTop: 2,
-  },
-  machineNamesLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: OwnerTheme.colors.textSecondary,
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  machineNamesScroll: {
-    maxHeight: 200,
-  },
-  machineNamesList: {
-    gap: 8,
-    paddingBottom: 4,
-  },
-  machineNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  machineNumberPill: {
-    width: 34,
-    height: 40,
-    borderRadius: OwnerTheme.radius.sm,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  machineNumberText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: OwnerTheme.colors.textSecondary,
-  },
-  machineNameInput: {
-    flex: 1,
-    height: 40,
-    borderRadius: OwnerTheme.radius.sm,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    paddingHorizontal: 12,
-    fontSize: 14,
-    color: OwnerTheme.colors.textPrimary,
-    backgroundColor: '#FAFAFA',
-  },
-  modalActionsRow: {
-    flexDirection: 'row',
+  infoList: {
     gap: 10,
-    marginTop: 16,
-  },
-  modalCancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: OwnerTheme.radius.md,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalCancelBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: OwnerTheme.colors.textSecondary,
-  },
-  modalSaveBtn: {
-    flex: 2,
-    paddingVertical: 12,
-    borderRadius: OwnerTheme.radius.md,
-    backgroundColor: OwnerTheme.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalSaveBtnDisabled: {
-    opacity: 0.65,
-  },
-  modalSaveBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  wmTabRow: {
-    flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 10,
-    padding: 3,
-    marginBottom: 12,
-    gap: 4,
-  },
-  wmTabBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  wmTabBtnActive: {
-    backgroundColor: '#FFFFFF',
-  },
-  wmTabText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: OwnerTheme.colors.textSecondary,
-  },
-  wmTabTextActive: {
-    color: OwnerTheme.colors.primary,
-    fontWeight: '700',
-  },
-  wmSummaryStrip: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  wmSummaryChipFree: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#15803D',
-    backgroundColor: '#DCFCE7',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  wmSummaryChipBusy: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#B45309',
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  wmSummaryChipOff: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#B91C1C',
-    backgroundColor: '#FEE2E2',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  liveUnitCard: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
-    padding: 12,
-    gap: 8,
-  },
-  liveUnitTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  liveUnitSub: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  liveUnitActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  liveUnitBtnWarn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-  },
-  liveUnitBtnWarnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#B45309',
-  },
-  liveUnitBtnOff: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#FEE2E2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-  },
-  liveUnitBtnOffText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#B91C1C',
-  },
-  liveUnitBtnOk: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#DCFCE7',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
-  },
-  liveUnitBtnOkText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#15803D',
+    marginTop: 12,
   },
 });

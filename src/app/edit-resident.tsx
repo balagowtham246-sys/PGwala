@@ -4,26 +4,30 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Href, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle,
-  CheckCircle2,
-  X,
-} from 'lucide-react-native';
+  Href,
+  router,
+  useFocusEffect,
+  useLocalSearchParams,
+} from 'expo-router';
+import { CheckCircle2 } from 'lucide-react-native';
 
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useProperty } from '@/context/property-context';
 import { useToast } from '@/context/toast-context';
+import {
+  useLinkedResidentProfileQuery,
+  useLinkStudentAccountMutation,
+  useResidentUpdatedAtFallbackQuery,
+  useUnlinkStudentAccountMutation,
+} from '@/hooks/use-edit-resident-queries';
 import {
   useActiveResidentPeersQuery,
   useCheckoutResidentMutation,
@@ -31,8 +35,6 @@ import {
   useUpdateResidentWithLockMutation,
 } from '@/hooks/use-residents';
 import { extractErrorMessage } from '@/lib/error-utils';
-import { queryKeys } from '@/lib/query-keys';
-import { supabase } from '@/lib/supabase';
 import {
   formatLocalIsoDate,
   getIstCalendarParts,
@@ -44,23 +46,19 @@ import {
   validateIndianPhone,
 } from '@/lib/ux-utils';
 import { ResidentUpdatePatch } from '@/services/residents.service';
+import { EditResidentInfoSection } from '@/components/residents/EditResidentInfoSection';
+import {
+  isValidResidentEmail,
+  paiseToRupeesInput,
+  parseRupeesToPaiseOrZero,
+} from '@/components/residents/resident-form-utils';
 import {
   EditResidentDangerZone,
   EditResidentPortalSection,
-  ResidentGenderField,
-  ResidentJoiningDateField,
-  ResidentPhoneField,
-  ResidentRentDepositRow,
 } from '@/components/residents/ResidentFormSections';
-import { RoomBedPicker } from '@/components/residents/RoomBedPicker';
+import { ResidentValidationBanner } from '@/components/residents/ResidentValidationBanner';
 import { CalendarDatePickerModal } from '@/components/ui/calendar-date-picker-modal';
-import {
-  ErrorState,
-  OwnerHeader,
-  OwnerSharedStyles,
-  PrimaryButton,
-  StatusBadge,
-} from '@/components/ui/owner';
+import { ErrorState, OwnerHeader } from '@/components/ui/owner';
 
 interface ResidentData {
   id: string;
@@ -98,39 +96,11 @@ interface LoadedFormValues {
   notes: string;
 }
 
-interface RpcResponse {
-  success: boolean;
-  message?: string;
-  error?: string;
-  resident_id?: string;
-  profile_id?: string;
-}
-
-const getTodayIsoDate = formatLocalIsoDate;
-
-function parseRupeesToPaise(raw: string): { valid: boolean; paise: number } {
-  const trimmed = raw.trim();
-  if (!trimmed) return { valid: true, paise: 0 };
-  const num = Number(trimmed);
-  if (!Number.isFinite(num) || num < 0) {
-    return { valid: false, paise: 0 };
-  }
-  return { valid: true, paise: Math.round(num * 100) };
-}
-
-function paiseToRupeesInput(paise: number): string {
-  if (!Number.isFinite(paise) || paise <= 0) return '';
-  const rupees = paise / 100;
-  return Number.isInteger(rupees) ? String(rupees) : rupees.toFixed(2);
-}
-
 export default function EditResidentScreen() {
   const { user } = useAuth();
   const { properties, selectedPropertyId } = useProperty();
   const { showToast } = useToast();
   const { id } = useLocalSearchParams<{ id?: string }>();
-
-  const qc = useQueryClient();
 
   const [formDraft, setFormDraft] = useState<{
     residentId: string;
@@ -159,75 +129,27 @@ export default function EditResidentScreen() {
   }, []);
 
   const profileQuery = useResidentProfileQuery(user?.id ? id : undefined);
-  const linkedProfileQuery = useQuery<{ id: string; full_name: string } | null>({
-    queryKey: ['residents', 'linkedProfile', profileQuery.data?.profileId ?? ''],
-    enabled: Boolean(profileQuery.data?.profileId),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('id, full_name')
-        .eq('id', profileQuery.data!.profileId!)
-        .maybeSingle();
-      if (error) throw error;
-      return (data as { id: string; full_name: string } | null) ?? null;
-    },
-  });
-  const updatedAtFallbackQuery = useQuery<string | null>({
-    queryKey: ['residents', 'updatedAtFallback', profileQuery.data?.id ?? ''],
-    enabled: Boolean(profileQuery.data?.id && !profileQuery.data?.updatedAt),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('residents')
-        .select('id, updated_at')
-        .eq('id', profileQuery.data!.id)
-        .maybeSingle();
-      if (error) throw error;
-      return (data as { updated_at?: string | null } | null)?.updated_at ?? null;
-    },
-  });
+  const linkedProfileQuery = useLinkedResidentProfileQuery(
+    profileQuery.data?.profileId
+  );
+  const updatedAtFallbackQuery = useResidentUpdatedAtFallbackQuery(
+    profileQuery.data?.id,
+    Boolean(profileQuery.data?.updatedAt)
+  );
   const peersQuery = useActiveResidentPeersQuery(profileQuery.data?.propertyId);
 
   const updateResidentMutation = useUpdateResidentWithLockMutation();
   const checkoutMutation = useCheckoutResidentMutation();
-
-  const linkStudentMutation = useMutation({
-    mutationFn: async (input: { residentId: string; email: string }) => {
-      const { data, error } = await supabase.rpc('link_resident_profile', {
-        p_resident_id: input.residentId,
-        p_student_email: input.email,
-      });
-      if (error) throw error;
-      const res = data as RpcResponse | null;
-      if (!res?.success) {
-        throw new Error(res?.error || 'Failed to link resident account.');
-      }
-      return res;
-    },
-    onSuccess: () => {
-      setSavedUpdatedAtOverride(null);
-      void qc.invalidateQueries({ queryKey: queryKeys.residents.all });
-      void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });
-    },
-  });
-
-  const unlinkStudentMutation = useMutation({
-    mutationFn: async (residentId: string) => {
-      const { data, error } = await supabase.rpc('unlink_resident_profile', {
-        p_resident_id: residentId,
-      });
-      if (error) throw error;
-      const res = data as RpcResponse | null;
-      if (!res?.success) {
-        throw new Error(res?.error || 'Failed to unlink resident account.');
-      }
-      return res;
-    },
-    onSuccess: () => {
-      setSavedUpdatedAtOverride(null);
-      void qc.invalidateQueries({ queryKey: queryKeys.residents.all });
-      void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });
-    },
-  });
+  const clearUpdatedAtOverride = useCallback(
+    () => setSavedUpdatedAtOverride(null),
+    []
+  );
+  const linkStudentMutation = useLinkStudentAccountMutation(
+    clearUpdatedAtOverride
+  );
+  const unlinkStudentMutation = useUnlinkStudentAccountMutation(
+    clearUpdatedAtOverride
+  );
 
   const saving = updateResidentMutation.isPending;
   const deactivating = checkoutMutation.isPending;
@@ -278,10 +200,11 @@ export default function EditResidentScreen() {
   const loadedForm: LoadedFormValues | null = useMemo(() => {
     if (!resident) return null;
     const initialGender: ResidentGender =
-      resident.gender ?? (resident.propertyGender === 'girls' ? 'female' : 'male');
+      resident.gender ??
+      (resident.propertyGender === 'girls' ? 'female' : 'male');
     const normalizedPhone = normalizeIndianPhoneDigits(resident.phone_number);
     const initialPhone = normalizedPhone || (resident.phone_number || '').trim();
-    const initialJoining = resident.joining_date || getTodayIsoDate();
+    const initialJoining = resident.joining_date || formatLocalIsoDate();
 
     return {
       fullName: resident.full_name.trim(),
@@ -308,7 +231,7 @@ export default function EditResidentScreen() {
   const bedLabel = activeEdits.bedLabel ?? loadedForm?.bedLabel ?? '';
   const phoneNumber = activeEdits.phoneNumber ?? loadedForm?.phoneNumber ?? '';
   const joiningDate =
-    activeEdits.joiningDate ?? loadedForm?.joiningDate ?? getTodayIsoDate();
+    activeEdits.joiningDate ?? loadedForm?.joiningDate ?? formatLocalIsoDate();
   const monthlyRent = activeEdits.monthlyRent ?? loadedForm?.monthlyRent ?? '';
   const depositAmount =
     activeEdits.depositAmount ?? loadedForm?.depositAmount ?? '';
@@ -326,49 +249,10 @@ export default function EditResidentScreen() {
           [key]: value,
         },
       }));
+      setErrorMessage(null);
+      setSuccessMessage(null);
     },
     [resident?.id]
-  );
-
-  const setFullName = useCallback(
-    (val: string) => setField('fullName', val),
-    [setField]
-  );
-  const setGender = useCallback(
-    (val: ResidentGender) => setField('gender', val),
-    [setField]
-  );
-  const setRoomNumber = useCallback(
-    (val: string) => setField('roomNumber', val),
-    [setField]
-  );
-  const setBedLabel = useCallback(
-    (val: string) => setField('bedLabel', val),
-    [setField]
-  );
-  const setPhoneNumber = useCallback(
-    (val: string) => setField('phoneNumber', val),
-    [setField]
-  );
-  const setJoiningDate = useCallback(
-    (val: string) => setField('joiningDate', val),
-    [setField]
-  );
-  const setMonthlyRent = useCallback(
-    (val: string) => setField('monthlyRent', val),
-    [setField]
-  );
-  const setDepositAmount = useCallback(
-    (val: string) => setField('depositAmount', val),
-    [setField]
-  );
-  const setEmergencyContact = useCallback(
-    (val: string) => setField('emergencyContact', val),
-    [setField]
-  );
-  const setNotes = useCallback(
-    (val: string) => setField('notes', val),
-    [setField]
   );
 
   // Refs used exclusively inside effects/callbacks (never read/written during render)
@@ -417,9 +301,12 @@ export default function EditResidentScreen() {
     const prevPropId = prevSelectedPropertyIdRef.current;
     prevSelectedPropertyIdRef.current = selectedPropertyId;
 
-    const residentPropId = initialResidentPropertyIdRef.current ?? resident?.property_id ?? null;
+    const residentPropId =
+      initialResidentPropertyIdRef.current ?? resident?.property_id ?? null;
     if (!residentPropId) return;
-    if (!isScreenFocusedRef.current || hasExitedForPropertySwitchRef.current) return;
+    if (!isScreenFocusedRef.current || hasExitedForPropertySwitchRef.current) {
+      return;
+    }
 
     if (
       prevPropId &&
@@ -431,7 +318,6 @@ export default function EditResidentScreen() {
     }
   }, [selectedPropertyId, resident?.property_id]);
 
-  // Check if form has unsaved changes
   const hasChanges = useMemo(() => {
     if (!resident || !loadedForm) return false;
     return (
@@ -496,7 +382,6 @@ export default function EditResidentScreen() {
     void Promise.all([refetchProfile(), refetchPeers()]);
   }, [clearError, refetchPeers, refetchProfile]);
 
-  // Back navigation with unsaved changes confirmation
   const handleBack = () => {
     const exit = () => {
       if (router.canGoBack()) {
@@ -512,11 +397,7 @@ export default function EditResidentScreen() {
         'You have unsaved changes. Are you sure you want to discard them?',
         [
           { text: 'Stay Here', style: 'cancel' },
-          {
-            text: 'Discard & Exit',
-            style: 'destructive',
-            onPress: exit,
-          },
+          { text: 'Discard & Exit', style: 'destructive', onPress: exit },
         ]
       );
     } else {
@@ -524,13 +405,14 @@ export default function EditResidentScreen() {
     }
   };
 
-  // 2. Handle Edit / Update Resident Details with Optimistic Concurrency Lock
   const handleSave = async () => {
     if (!user?.id) {
-      Alert.alert('Authentication Required', 'You must be signed in as an owner.');
+      Alert.alert(
+        'Authentication Required',
+        'You must be signed in as an owner.'
+      );
       return;
     }
-
     if (!resident) {
       Alert.alert('Error', 'Resident details not loaded.');
       return;
@@ -553,8 +435,8 @@ export default function EditResidentScreen() {
     const trimmedBed = bedLabel.trim();
     const phoneValidation = validateIndianPhone(phoneNumber);
     const trimmedJoiningDate = joiningDate.trim();
-    const rentParsed = parseRupeesToPaise(monthlyRent);
-    const depositParsed = parseRupeesToPaise(depositAmount);
+    const rentParsed = parseRupeesToPaiseOrZero(monthlyRent);
+    const depositParsed = parseRupeesToPaiseOrZero(depositAmount);
     const trimmedEmergency = emergencyContact.trim();
     const trimmedNotes = notes.trim();
 
@@ -562,17 +444,14 @@ export default function EditResidentScreen() {
       showFormError('Full name cannot be empty.');
       return;
     }
-
     if (!trimmedRoom) {
       showFormError('Please select a room and bed.');
       return;
     }
-
     if (trimmedRoom !== resident.room_number && !trimmedBed) {
       showFormError('Please select a free bed in the chosen room.');
       return;
     }
-
     if (!phoneValidation.valid) {
       showFormError(
         phoneValidation.error ||
@@ -580,22 +459,18 @@ export default function EditResidentScreen() {
       );
       return;
     }
-
     if (!isValidIsoDate(trimmedJoiningDate)) {
       showFormError('Please select a valid joining date.');
       return;
     }
-
     if (!rentParsed.valid) {
       showFormError('Please enter a valid monthly rent amount in ₹.');
       return;
     }
-
     if (!depositParsed.valid) {
       showFormError('Please enter a valid security deposit amount in ₹.');
       return;
     }
-
     if (updateResidentMutation.isPending) return;
 
     clearError();
@@ -629,16 +504,16 @@ export default function EditResidentScreen() {
             'This resident was updated on another device. Reload the latest details before saving.',
           [
             { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Reload Latest',
-              onPress: handleReloadLatest,
-            },
+            { text: 'Reload Latest', onPress: handleReloadLatest },
           ]
         );
         return;
       }
 
-      if (outcome.status === 'bed_taken' || outcome.status === 'gender_mismatch') {
+      if (
+        outcome.status === 'bed_taken' ||
+        outcome.status === 'gender_mismatch'
+      ) {
         setRoomRefreshSignal((n) => n + 1);
         showFormError(outcome.message);
         Alert.alert(
@@ -670,7 +545,6 @@ export default function EditResidentScreen() {
     }
   };
 
-  // 3. Handle Link Student Account (Owner RPC)
   const handleLinkStudent = async () => {
     if (!user?.id || !resident || linkStudentMutation.isPending) return;
 
@@ -679,9 +553,7 @@ export default function EditResidentScreen() {
       showFormError('Please enter the resident account email address.');
       return;
     }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(trimmedEmail)) {
+    if (!isValidResidentEmail(trimmedEmail)) {
       showFormError('Please enter a valid email address.');
       return;
     }
@@ -694,7 +566,6 @@ export default function EditResidentScreen() {
         residentId: resident.id,
         email: trimmedEmail,
       });
-
       const successMsg = res.message || 'Resident account linked successfully.';
       setSuccessMessage(successMsg);
       setStudentEmail('');
@@ -705,24 +576,6 @@ export default function EditResidentScreen() {
     }
   };
 
-  // 4. Handle Unlink Student Account (with confirmation)
-  const handleConfirmUnlink = () => {
-    if (!resident) return;
-
-    Alert.alert(
-      'Unlink Resident Account?',
-      `Are you sure you want to unlink the resident account from ${resident.full_name} (Room ${resident.room_number})?\n\n• The resident will no longer have access to this room in their portal.\n• Historical billing and gate logs remain untouched.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Unlink Account',
-          style: 'destructive',
-          onPress: performUnlink,
-        },
-      ]
-    );
-  };
-
   const performUnlink = async () => {
     if (!user?.id || !resident || unlinkStudentMutation.isPending) return;
 
@@ -731,8 +584,8 @@ export default function EditResidentScreen() {
 
     try {
       const res = await unlinkStudentMutation.mutateAsync(resident.id);
-
-      const successMsg = res.message || 'Resident account unlinked successfully.';
+      const successMsg =
+        res.message || 'Resident account unlinked successfully.';
       setSuccessMessage(successMsg);
       showToast(successMsg);
     } catch (err: unknown) {
@@ -741,20 +594,15 @@ export default function EditResidentScreen() {
     }
   };
 
-  // 5. Handle Deactivate Resident (Soft Deactivation: is_active = false + cleanup)
-  const handleConfirmDeactivate = () => {
+  const handleConfirmUnlink = () => {
     if (!resident) return;
 
     Alert.alert(
-      'Deactivate Resident?',
-      `Are you sure you want to deactivate ${resident.full_name} (Room ${resident.room_number})?\n\n• They will no longer appear in active attendance lists and any active washing machine session is released.\n• All previous payments, receipts, unpaid bills, and gate history are strictly preserved.\n• This action does NOT delete any historical data.`,
+      'Unlink Resident Account?',
+      `Are you sure you want to unlink the resident account from ${resident.full_name} (Room ${resident.room_number})?\n\n• The resident will no longer have access to this room in their portal.\n• Historical billing and gate logs remain untouched.`,
       [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Deactivate Resident',
-          style: 'destructive',
-          onPress: performDeactivation,
-        },
+        { text: 'Unlink Account', style: 'destructive', onPress: performUnlink },
       ]
     );
   };
@@ -774,12 +622,31 @@ export default function EditResidentScreen() {
         finalBillPaise: 0,
       });
 
-      showToast(`${resident.full_name} deactivated. Historical records preserved.`);
+      showToast(
+        `${resident.full_name} deactivated. Historical records preserved.`
+      );
       router.replace('/(tabs)');
     } catch (err: unknown) {
       const msg = extractErrorMessage(err, 'Operation failed. Please try again.');
       showFormError(`Deactivation Failed: ${msg}`);
     }
+  };
+
+  const handleConfirmDeactivate = () => {
+    if (!resident) return;
+
+    Alert.alert(
+      'Deactivate Resident?',
+      `Are you sure you want to deactivate ${resident.full_name} (Room ${resident.room_number})?\n\n• They will no longer appear in active attendance lists and any active washing machine session is released.\n• All previous payments, receipts, unpaid bills, and gate history are strictly preserved.\n• This action does NOT delete any historical data.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Deactivate Resident',
+          style: 'destructive',
+          onPress: performDeactivation,
+        },
+      ]
+    );
   };
 
   if (loading) {
@@ -824,42 +691,24 @@ export default function EditResidentScreen() {
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 88 : 0}
-        style={{ flex: 1 }}>
+        style={styles.flexOne}>
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled">
-          {displayErrorMessage && (
-            displayIsLoadError || (!resident && Boolean(id)) ? (
+          {displayErrorMessage &&
+            (displayIsLoadError || (!resident && Boolean(id)) ? (
               <ErrorState
                 message={displayErrorMessage}
                 onRetry={handleReloadLatest}
               />
             ) : (
-              <View style={styles.validationErrorBanner}>
-                <AlertCircle
-                  size={18}
-                  color={OwnerTheme.colors.danger}
-                  style={{ marginRight: 8, marginTop: 1 }}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.validationErrorText}>
-                    {displayErrorMessage}
-                  </Text>
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Dismiss error"
-                  hitSlop={8}
-                  onPress={clearError}
-                  style={styles.dismissErrorBtn}>
-                  <X size={14} color={OwnerTheme.colors.danger} />
-                  <Text style={styles.dismissErrorText}>Dismiss</Text>
-                </Pressable>
-              </View>
-            )
-          )}
+              <ResidentValidationBanner
+                message={displayErrorMessage}
+                onDismiss={clearError}
+              />
+            ))}
 
           {successMessage && (
             <View style={styles.successBanner}>
@@ -870,143 +719,42 @@ export default function EditResidentScreen() {
 
           {resident ? (
             <>
-              {/* Section A: Resident Information */}
-              <View style={styles.sectionCard}>
-                <View style={styles.sectionHeader}>
-                  <View>
-                    <Text style={styles.sectionTitle}>Resident Information</Text>
-                    <Text style={styles.sectionSubtitle}>
-                      {resident.propertyName}
-                    </Text>
-                  </View>
-                  <StatusBadge
-                    label={resident.is_active ? 'ACTIVE' : 'INACTIVE'}
-                    variant={resident.is_active ? 'success' : 'neutral'}
-                    size="sm"
-                  />
-                </View>
-
-                {/* Full Name */}
-                <View style={styles.fieldGroup}>
-                  <Text style={OwnerSharedStyles.inputLabel}>Full Name *</Text>
-                  <TextInput
-                    style={OwnerSharedStyles.textInput}
-                    value={fullName}
-                    onChangeText={(val) => {
-                      setFullName(val);
-                      setErrorMessage(null);
-                      setSuccessMessage(null);
-                    }}
-                    placeholder="e.g. Arun Kumar"
-                    placeholderTextColor={OwnerTheme.colors.textMuted}
-                    autoCapitalize="words"
-                  />
-                </View>
-
-                <ResidentGenderField
-                  gender={gender}
-                  onSelect={(val) => {
-                    setGender(val);
-                    setErrorMessage(null);
-                    setSuccessMessage(null);
-                  }}
-                />
-
-                {/* Unified Room & Bed Picker */}
-                <View style={styles.pickerGroup}>
-                  <RoomBedPicker
-                    propertyId={resident.property_id}
-                    propertyGender={activePropertyGender}
-                    residentGender={gender}
-                    selectedRoomNumber={roomNumber}
-                    selectedBedLabel={bedLabel}
-                    excludeResidentId={resident.id}
-                    refreshSignal={roomRefreshSignal}
-                    onSelect={(room, bed) => {
-                      setRoomNumber(room);
-                      setBedLabel(bed);
-                      setErrorMessage(null);
-                      setSuccessMessage(null);
-                    }}
-                  />
-                </View>
-
-                <ResidentPhoneField
-                  value={phoneNumber}
-                  onChangeText={(val) => {
-                    setPhoneNumber(val);
-                    setErrorMessage(null);
-                    setSuccessMessage(null);
-                  }}
-                  duplicatePhoneResident={duplicatePhoneResident}
-                />
-
-                <ResidentJoiningDateField
-                  joiningDate={joiningDate}
-                  onOpenPicker={() => setShowDatePicker(true)}
-                />
-
-                <ResidentRentDepositRow
-                  monthlyRent={monthlyRent}
-                  depositAmount={depositAmount}
-                  onChangeRent={(val) => {
-                    setMonthlyRent(val);
-                    setErrorMessage(null);
-                    setSuccessMessage(null);
-                  }}
-                  onChangeDeposit={(val) => {
-                    setDepositAmount(val);
-                    setErrorMessage(null);
-                    setSuccessMessage(null);
-                  }}
-                />
-
-                {/* Emergency Contact */}
-                <View style={styles.fieldGroup}>
-                  <Text style={OwnerSharedStyles.inputLabel}>Emergency Contact</Text>
-                  <TextInput
-                    style={OwnerSharedStyles.textInput}
-                    value={emergencyContact}
-                    onChangeText={(val) => {
-                      setEmergencyContact(val);
-                      setErrorMessage(null);
-                      setSuccessMessage(null);
-                    }}
-                    placeholder="Parent / guardian phone or name (optional)"
-                    placeholderTextColor={OwnerTheme.colors.textMuted}
-                  />
-                </View>
-
-                {/* Private Owner Notes */}
-                <View style={styles.fieldGroup}>
-                  <Text style={OwnerSharedStyles.inputLabel}>Private Owner Notes</Text>
-                  <TextInput
-                    style={styles.notesInput}
-                    value={notes}
-                    onChangeText={(val) => {
-                      setNotes(val);
-                      setErrorMessage(null);
-                      setSuccessMessage(null);
-                    }}
-                    placeholder="Internal remarks, ID verification details, rent concessions..."
-                    placeholderTextColor={OwnerTheme.colors.textMuted}
-                    multiline
-                    numberOfLines={3}
-                    textAlignVertical="top"
-                  />
-                  <Text style={styles.helperText}>
-                    Private to PG owners — never visible to the resident.
-                  </Text>
-                </View>
-
-                <PrimaryButton
-                  label="Save Changes"
-                  onPress={handleSave}
-                  loading={saving}
-                  disabled={!hasChanges || saving}
-                  style={{ marginTop: 6 }}
-                />
-              </View>
+              <EditResidentInfoSection
+                residentId={resident.id}
+                propertyId={resident.property_id}
+                propertyName={resident.propertyName}
+                activePropertyGender={activePropertyGender}
+                isActive={resident.is_active}
+                fullName={fullName}
+                gender={gender}
+                roomNumber={roomNumber}
+                bedLabel={bedLabel}
+                roomRefreshSignal={roomRefreshSignal}
+                phoneNumber={phoneNumber}
+                duplicatePhoneResident={duplicatePhoneResident}
+                joiningDate={joiningDate}
+                monthlyRent={monthlyRent}
+                depositAmount={depositAmount}
+                emergencyContact={emergencyContact}
+                notes={notes}
+                hasChanges={hasChanges}
+                saving={saving}
+                onChangeFullName={(val) => setField('fullName', val)}
+                onSelectGender={(val) => setField('gender', val)}
+                onSelectRoomBed={(room, bed) => {
+                  setField('roomNumber', room);
+                  setField('bedLabel', bed);
+                }}
+                onChangePhoneNumber={(val) => setField('phoneNumber', val)}
+                onOpenDatePicker={() => setShowDatePicker(true)}
+                onChangeMonthlyRent={(val) => setField('monthlyRent', val)}
+                onChangeDepositAmount={(val) => setField('depositAmount', val)}
+                onChangeEmergencyContact={(val) =>
+                  setField('emergencyContact', val)
+                }
+                onChangeNotes={(val) => setField('notes', val)}
+                onSave={handleSave}
+              />
 
               <EditResidentPortalSection
                 isLinked={isLinked}
@@ -1030,7 +778,7 @@ export default function EditResidentScreen() {
             </>
           ) : null}
 
-          <View style={{ height: 40 }} />
+          <View style={styles.bottomSpacer} />
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -1038,11 +786,7 @@ export default function EditResidentScreen() {
         visible={showDatePicker}
         value={joiningDate}
         title="Select Joining Date"
-        onSelect={(iso) => {
-          setJoiningDate(iso);
-          setErrorMessage(null);
-          setSuccessMessage(null);
-        }}
+        onSelect={(iso) => setField('joiningDate', iso)}
         onClose={() => setShowDatePicker(false)}
       />
     </SafeAreaView>
@@ -1053,6 +797,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: OwnerTheme.colors.background,
+  },
+  flexOne: {
+    flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 20,
@@ -1073,36 +820,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: OwnerTheme.colors.textSecondary,
   },
-  validationErrorBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: OwnerTheme.colors.dangerLight,
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: OwnerTheme.radius.md,
-    padding: 12,
-    marginVertical: 8,
-  },
-  validationErrorText: {
-    fontSize: 13,
-    color: OwnerTheme.colors.danger,
-    fontWeight: '500',
-  },
-  dismissErrorBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginLeft: 8,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: OwnerTheme.radius.sm,
-    backgroundColor: '#FFFFFF',
-  },
-  dismissErrorText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: OwnerTheme.colors.danger,
-  },
   successBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1118,49 +835,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: OwnerTheme.colors.success,
   },
-  sectionCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: OwnerTheme.radius.card,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    padding: 18,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: OwnerTheme.colors.textPrimary,
-  },
-  sectionSubtitle: {
-    fontSize: 12,
-    color: OwnerTheme.colors.textSecondary,
-    marginTop: 2,
-  },
-  fieldGroup: {
-    marginBottom: 14,
-  },
-  pickerGroup: {
-    marginBottom: 14,
-  },
-  notesInput: {
-    minHeight: 88,
-    borderRadius: OwnerTheme.radius.md,
-    borderWidth: 1,
-    borderColor: OwnerTheme.colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 15,
-    color: OwnerTheme.colors.textPrimary,
-    backgroundColor: '#FFFFFF',
-  },
-  helperText: {
-    fontSize: 12,
-    color: OwnerTheme.colors.textSecondary,
-    marginTop: 6,
+  bottomSpacer: {
+    height: 40,
   },
 });

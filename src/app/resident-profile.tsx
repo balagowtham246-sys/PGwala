@@ -1,39 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Linking,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { Href, router, useLocalSearchParams } from 'expo-router';
-import {
-  Eye,
-  EyeOff,
-  KeyRound,
-  MessageCircle,
-  Phone,
-  RefreshCw,
-  Share2,
-  Trash2,
-  X,
-} from 'lucide-react-native';
+import { KeyRound, Trash2 } from 'lucide-react-native';
 
-import { invokeEdgeFunction } from '@/lib/edge-functions';
-import { extractErrorMessage } from '@/lib/error-utils';
-import { supabase } from '@/lib/supabase';
-
+import { ResidentHeroCard } from '@/components/residents/ResidentHeroCard';
 import {
   ResidentCheckoutModal,
   ResidentRecordPaymentModal,
@@ -41,11 +24,14 @@ import {
 } from '@/components/residents/ResidentProfileModals';
 import { ResidentProfileSections } from '@/components/residents/ResidentProfileSections';
 import {
+  generateResidentTempPassword,
+  ResidentResetPasswordModal,
+} from '@/components/residents/ResidentResetPasswordModal';
+import {
   EmptyState,
   ErrorState,
   LoadingState,
   OwnerHeader,
-  StatusBadge,
   StatusBadgeVariant,
 } from '@/components/ui/owner';
 import { OwnerTheme } from '@/constants/theme';
@@ -60,8 +46,11 @@ import {
   buildWhatsAppReminderUrl,
   formatPaiseToRupees,
 } from '@/lib/billing-utils';
-import { triggerSelectionHaptic, triggerSuccessHaptic } from '@/lib/haptics';
+import { invokeEdgeFunction } from '@/lib/edge-functions';
+import { extractErrorMessage } from '@/lib/error-utils';
+import { triggerSuccessHaptic } from '@/lib/haptics';
 import { queryKeys } from '@/lib/query-keys';
+import { supabase } from '@/lib/supabase';
 import {
   calculateProRataFinalBillPaise,
   formatLocalIsoDate,
@@ -75,12 +64,11 @@ import { subscribePropertyResidentsRealtime } from '@/services/residents.service
 export default function ResidentProfileScreen() {
   const qc = useQueryClient();
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const residentId = typeof id === 'string' ? id : Array.isArray(id) ? id[0] : '';
+  const residentId =
+    typeof id === 'string' ? id : Array.isArray(id) ? id[0] : '';
   const { showToast } = useToast();
 
   const [manualRefreshing, setManualRefreshing] = useState(false);
-
-  // Privacy toggle for phone number
   const [showFullPhone, setShowFullPhone] = useState(false);
 
   // Inline Owner Notes editor
@@ -93,7 +81,7 @@ export default function ResidentProfileScreen() {
   const [draftBedLabel, setDraftBedLabel] = useState('');
   const [roomPickerRefreshSignal, setRoomPickerRefreshSignal] = useState(0);
 
-  // Record Payment modal state
+  // Record Payment & Reset Password modal state
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [resetPwdModalVisible, setResetPwdModalVisible] = useState(false);
@@ -103,21 +91,6 @@ export default function ResidentProfileScreen() {
     email: string;
     password: string;
   } | null>(null);
-
-  const generateResidentTempPassword = useCallback(() => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-    let out = 'PG@';
-    for (let i = 0; i < 6; i += 1) {
-      out += chars[Math.floor(Math.random() * chars.length)];
-    }
-    return out;
-  }, []);
-
-  const handleOpenResetPassword = useCallback(() => {
-    setResetPwdDraft(generateResidentTempPassword());
-    setResetPwdResult(null);
-    setResetPwdModalVisible(true);
-  }, [generateResidentTempPassword]);
 
   // Checkout modal & single-modal state machine (prevents nested Modal issues on iOS)
   const [checkoutModalMode, setCheckoutModalMode] = useState<
@@ -134,7 +107,13 @@ export default function ResidentProfileScreen() {
   const confirmPaymentMutation = useConfirmMonthlyPaymentMutation();
   const checkoutMutation = useCheckoutResidentMutation();
 
-  const profile = residentId ? profileQuery.data ?? null : null;
+  const profile = residentId ? (profileQuery.data ?? null) : null;
+
+  const handleOpenResetPassword = useCallback(() => {
+    setResetPwdDraft(generateResidentTempPassword());
+    setResetPwdResult(null);
+    setResetPwdModalVisible(true);
+  }, []);
 
   const handleConfirmResetPassword = useCallback(async () => {
     if (!profile || resettingPwd) return;
@@ -172,6 +151,7 @@ export default function ResidentProfileScreen() {
       setResettingPwd(false);
     }
   }, [profile, resettingPwd, resetPwdDraft, showToast]);
+
   const loading = Boolean(residentId) && profileQuery.isPending && !profile;
   const refreshing = manualRefreshing;
   const errorMessage = !residentId
@@ -216,12 +196,7 @@ export default function ResidentProfileScreen() {
     () => validateIndianPhone(phoneNumber),
     [phoneNumber]
   );
-
-  const maskedPhone = useMemo(
-    () => maskIndianPhone(phoneNumber),
-    [phoneNumber]
-  );
-
+  const maskedPhone = useMemo(() => maskIndianPhone(phoneNumber), [phoneNumber]);
   const fullFormattedPhone = useMemo(() => {
     if (!phoneNumber) return 'Not set';
     return phoneValidation.valid
@@ -257,7 +232,10 @@ export default function ResidentProfileScreen() {
       return;
     }
     Linking.openURL(`tel:${digits}`).catch(() => {
-      Alert.alert('Unable to Call', 'Could not open the phone dialer on this device.');
+      Alert.alert(
+        'Unable to Call',
+        'Could not open the phone dialer on this device.'
+      );
     });
   }, [profile, phoneValidation.normalized10]);
 
@@ -326,7 +304,13 @@ export default function ResidentProfileScreen() {
         err instanceof Error ? err.message : 'Failed to save notes.'
       );
     }
-  }, [profile, notesDraft, isUpdatingResident, mutateUpdateResident, refetchProfile]);
+  }, [
+    profile,
+    notesDraft,
+    isUpdatingResident,
+    mutateUpdateResident,
+    refetchProfile,
+  ]);
 
   const handleOpenRoomModal = useCallback(() => {
     if (!profile) return;
@@ -339,7 +323,10 @@ export default function ResidentProfileScreen() {
   const handleSaveRoomChange = useCallback(async () => {
     if (!profile || isUpdatingResident) return;
     if (!draftRoomNumber.trim() || !draftBedLabel.trim()) {
-      Alert.alert('Select Room & Bed', 'Please choose a room and an available bed.');
+      Alert.alert(
+        'Select Room & Bed',
+        'Please choose a room and an available bed.'
+      );
       return;
     }
 
@@ -374,7 +361,14 @@ export default function ResidentProfileScreen() {
         err instanceof Error ? err.message : 'Could not update room.'
       );
     }
-  }, [profile, draftRoomNumber, draftBedLabel, isUpdatingResident, mutateUpdateResident, refetchProfile]);
+  }, [
+    profile,
+    draftRoomNumber,
+    draftBedLabel,
+    isUpdatingResident,
+    mutateUpdateResident,
+    refetchProfile,
+  ]);
 
   const handleRecordPaymentPress = useCallback(() => {
     if (!profile) return;
@@ -408,7 +402,14 @@ export default function ResidentProfileScreen() {
         err instanceof Error ? err.message : 'Could not confirm payment.'
       );
     }
-  }, [profile, firstUnpaidCharge, paymentMethod, isConfirmingPayment, mutateConfirmPayment, showToast]);
+  }, [
+    profile,
+    firstUnpaidCharge,
+    paymentMethod,
+    isConfirmingPayment,
+    mutateConfirmPayment,
+    showToast,
+  ]);
 
   const handleOpenCheckoutModal = useCallback(() => {
     if (!profile) return;
@@ -418,7 +419,8 @@ export default function ResidentProfileScreen() {
   }, [profile]);
 
   const handleConfirmCheckout = useCallback(async () => {
-    if (!profile || checkoutMutation.isPending || checkingOutRef.current) return;
+    if (!profile || checkoutMutation.isPending || checkingOutRef.current)
+      return;
     checkingOutRef.current = true;
     try {
       const outcome = await checkoutMutation.mutateAsync({
@@ -458,6 +460,40 @@ export default function ResidentProfileScreen() {
     proRataFinalBillPaise,
     showToast,
   ]);
+
+  const handleDeletePermanently = useCallback(() => {
+    if (!profile) return;
+    Alert.alert(
+      'Delete Resident Permanently?',
+      `This will permanently delete ${profile.fullName} (Room ${profile.roomNumber}) and cannot be undone. Use Check Out if you want to preserve stay history.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const { error } = await supabase
+                .from('residents')
+                .delete()
+                .eq('id', profile.id);
+              if (error) throw error;
+              void qc.invalidateQueries({ queryKey: queryKeys.residents.all });
+              void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });
+              showToast(`Deleted ${profile.fullName}`);
+              if (router.canGoBack()) router.back();
+              else router.replace('/residents-directory');
+            } catch (err: unknown) {
+              Alert.alert(
+                'Delete Failed',
+                err instanceof Error ? err.message : 'Could not delete resident.'
+              );
+            }
+          },
+        },
+      ]
+    );
+  }, [profile, qc, showToast]);
 
   if (loading && !profile) {
     return (
@@ -501,10 +537,14 @@ export default function ResidentProfileScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <OwnerHeader title="Resident Profile" subtitle={profile.propertyName} showBack />
+      <OwnerHeader
+        title="Resident Profile"
+        subtitle={profile.propertyName}
+        showBack
+      />
 
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
+        style={styles.flexOne}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -521,116 +561,26 @@ export default function ResidentProfileScreen() {
             <ErrorState
               message={errorMessage}
               onRetry={() => void profileQuery.refetch()}
-              style={{ marginBottom: 12 }}
+              style={styles.errorMargin}
             />
           ) : null}
 
-          {/* Fintech-Modern Dark-Slate Resident Hero Card */}
-          <View style={styles.summaryCard}>
-            <View style={styles.summaryTopRow}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.residentName}>{profile.fullName}</Text>
-                <Text style={styles.roomBedSub}>{roomBedDisplay}</Text>
-              </View>
-              <View style={styles.summaryBadgeCol}>
-                <StatusBadge label={gateStatusLabel} variant={gateStatusVariant} />
-                {!profile.isActive && (
-                  <StatusBadge label="Checked out" variant="neutral" size="sm" />
-                )}
-              </View>
-            </View>
-
-            {/* Quick Financial Snapshot Pills */}
-            <View style={styles.heroFinanceRow}>
-              <View style={styles.heroFinancePill}>
-                <Text style={styles.heroFinanceLabel}>Monthly Rent</Text>
-                <Text style={styles.heroFinanceValue}>
-                  {formatPaiseToRupees(profile.monthlyRentPaise)}
-                </Text>
-              </View>
-              <View style={styles.heroFinancePill}>
-                <Text style={styles.heroFinanceLabel}>Pending Dues</Text>
-                <Text
-                  style={[
-                    styles.heroFinanceValue,
-                    {
-                      color:
-                        profile.pendingDuesPaise > 0 ? '#FCA5A5' : '#34D399',
-                    },
-                  ]}>
-                  {profile.pendingDuesPaise > 0
-                    ? formatPaiseToRupees(profile.pendingDuesPaise)
-                    : 'Settled'}
-                </Text>
-              </View>
-            </View>
-
-            {/* Masked Phone Privacy Row */}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                showFullPhone ? 'Hide full phone number' : 'Reveal full phone number'
-              }
-              disabled={!hasPhone}
-              onPress={() => {
-                triggerSelectionHaptic();
-                setShowFullPhone((prev) => !prev);
-              }}
-              style={({ pressed }) => [
-                styles.phoneRow,
-                pressed && hasPhone && styles.pressedSoft,
-              ]}>
-              <View style={styles.phoneLeft}>
-                <Phone size={15} color="#94A3B8" />
-                <Text style={styles.phoneText}>
-                  {showFullPhone ? fullFormattedPhone : maskedPhone}
-                </Text>
-              </View>
-              {hasPhone ? (
-                <View style={styles.phoneTogglePill}>
-                  {showFullPhone ? (
-                    <EyeOff size={13} color="#38BDF8" />
-                  ) : (
-                    <Eye size={13} color="#38BDF8" />
-                  )}
-                  <Text style={styles.phoneToggleText}>
-                    {showFullPhone ? 'Hide' : 'Reveal'}
-                  </Text>
-                </View>
-              ) : null}
-            </Pressable>
-
-            {/* Call & WhatsApp Quick Buttons */}
-            <View style={styles.contactButtonsRow}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Call resident"
-                style={({ pressed }) => [
-                  styles.contactBtn,
-                  styles.callBtn,
-                  !hasPhone && styles.contactBtnDisabled,
-                  pressed && hasPhone && styles.pressedFade,
-                ]}
-                onPress={handleCallResident}>
-                <Phone size={16} color="#38BDF8" />
-                <Text style={styles.callBtnText}>Call</Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Message resident on WhatsApp"
-                style={({ pressed }) => [
-                  styles.contactBtn,
-                  styles.whatsappBtn,
-                  !hasPhone && styles.contactBtnDisabled,
-                  pressed && hasPhone && styles.pressedFade,
-                ]}
-                onPress={handleWhatsAppResident}>
-                <MessageCircle size={16} color="#34D399" />
-                <Text style={styles.whatsappBtnText}>WhatsApp</Text>
-              </Pressable>
-            </View>
-          </View>
+          <ResidentHeroCard
+            fullName={profile.fullName}
+            roomBedDisplay={roomBedDisplay}
+            gateStatusLabel={gateStatusLabel}
+            gateStatusVariant={gateStatusVariant}
+            isActive={profile.isActive}
+            monthlyRentPaise={profile.monthlyRentPaise}
+            pendingDuesPaise={profile.pendingDuesPaise}
+            hasPhone={hasPhone}
+            showFullPhone={showFullPhone}
+            fullFormattedPhone={fullFormattedPhone}
+            maskedPhone={maskedPhone}
+            onTogglePhone={() => setShowFullPhone((prev) => !prev)}
+            onCall={handleCallResident}
+            onWhatsApp={handleWhatsAppResident}
+          />
 
           <ResidentProfileSections
             profile={profile}
@@ -654,25 +604,12 @@ export default function ResidentProfileScreen() {
               accessibilityRole="button"
               accessibilityLabel={`Reset app password for ${profile.fullName}`}
               style={({ pressed }) => [
-                {
-                  marginTop: 4,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
-                  paddingVertical: 12,
-                  borderRadius: 12,
-                  backgroundColor: '#E0F2FE',
-                  borderWidth: 1,
-                  borderColor: '#BAE6FD',
-                },
-                pressed && { opacity: 0.78 },
+                styles.resetPwdBtn,
+                pressed && styles.pressedFade,
               ]}
               onPress={handleOpenResetPassword}>
               <KeyRound size={15} color={OwnerTheme.colors.primary} />
-              <Text style={{ fontSize: 13, fontWeight: '700', color: OwnerTheme.colors.primary }}>
-                Reset App Password
-              </Text>
+              <Text style={styles.resetPwdBtnText}>Reset App Password</Text>
             </Pressable>
           ) : null}
 
@@ -680,56 +617,12 @@ export default function ResidentProfileScreen() {
             accessibilityRole="button"
             accessibilityLabel={`Delete ${profile.fullName} permanently`}
             style={({ pressed }) => [
-              {
-                marginTop: 4,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                paddingVertical: 12,
-                borderRadius: 12,
-                backgroundColor: '#FEF2F2',
-                borderWidth: 1,
-                borderColor: '#FECACA',
-              },
-              pressed && { opacity: 0.78 },
+              styles.deleteResidentBtn,
+              pressed && styles.pressedFade,
             ]}
-            onPress={() => {
-              Alert.alert(
-                'Delete Resident Permanently?',
-                `This will permanently delete ${profile.fullName} (Room ${profile.roomNumber}) and cannot be undone. Use Check Out if you want to preserve stay history.`,
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Delete Permanently',
-                    style: 'destructive',
-                    onPress: async () => {
-                      try {
-                        const { error } = await supabase
-                          .from('residents')
-                          .delete()
-                          .eq('id', profile.id);
-                        if (error) throw error;
-                        void qc.invalidateQueries({ queryKey: queryKeys.residents.all });
-                        void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });
-                        showToast(`Deleted ${profile.fullName}`);
-                        if (router.canGoBack()) router.back();
-                        else router.replace('/residents-directory');
-                      } catch (err: unknown) {
-                        Alert.alert(
-                          'Delete Failed',
-                          err instanceof Error
-                            ? err.message
-                            : 'Could not delete resident.'
-                        );
-                      }
-                    },
-                  },
-                ]
-              );
-            }}>
+            onPress={handleDeletePermanently}>
             <Trash2 size={15} color="#DC2626" />
-            <Text style={{ fontSize: 13, fontWeight: '700', color: '#DC2626' }}>
+            <Text style={styles.deleteResidentBtnText}>
               Delete Resident Permanently
             </Text>
           </Pressable>
@@ -777,177 +670,20 @@ export default function ResidentProfileScreen() {
         onClose={() => setCheckoutModalMode('closed')}
       />
 
-      {/* Reset Resident App Password Modal */}
-      <Modal
+      <ResidentResetPasswordModal
         visible={resetPwdModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!resettingPwd) setResetPwdModalVisible(false);
-        }}>
-        <KeyboardAvoidingView
-          style={{
-            flex: 1,
-            backgroundColor: 'rgba(15, 23, 42, 0.55)',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-          <View
-            style={{
-              backgroundColor: '#FFFFFF',
-              borderRadius: 18,
-              padding: 18,
-              gap: 12,
-            }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={{ fontSize: 17, fontWeight: '800', color: '#0F172A' }}>
-                Reset Password
-              </Text>
-              <Pressable
-                hitSlop={8}
-                disabled={resettingPwd}
-                onPress={() => setResetPwdModalVisible(false)}>
-                <X size={20} color="#64748B" />
-              </Pressable>
-            </View>
-
-            <Text style={{ fontSize: 12, color: '#64748B' }}>
-              {profile.fullName} · Room {profile.roomNumber}
-            </Text>
-
-            {resetPwdResult ? (
-              <>
-                <View
-                  style={{
-                    backgroundColor: '#F8FAFC',
-                    borderRadius: 12,
-                    borderWidth: 1,
-                    borderColor: '#E2E8F0',
-                    padding: 12,
-                    gap: 4,
-                  }}>
-                  {resetPwdResult.email ? (
-                    <Text style={{ fontSize: 12, color: '#475569' }} selectable>
-                      Email: {resetPwdResult.email}
-                    </Text>
-                  ) : null}
-                  <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A' }} selectable>
-                    New Password: {resetPwdResult.password}
-                  </Text>
-                </View>
-
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {hasPhone ? (
-                    <Pressable
-                      style={{
-                        flex: 1,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 6,
-                        paddingVertical: 11,
-                        borderRadius: 10,
-                        backgroundColor: '#16A34A',
-                      }}
-                      onPress={() => {
-                        const msg = `Hi ${profile.fullName}, your PGwala password has been reset.\n${
-                          resetPwdResult.email ? `Email: ${resetPwdResult.email}\n` : ''
-                        }New Password: ${resetPwdResult.password}`;
-                        const url = buildWhatsAppReminderUrl(profile.phoneNumber, msg);
-                        if (url) void Linking.openURL(url).catch(() => {});
-                      }}>
-                      <MessageCircle size={15} color="#FFFFFF" />
-                      <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>
-                        WhatsApp
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    style={{
-                      flex: 1,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 6,
-                      paddingVertical: 11,
-                      borderRadius: 10,
-                      backgroundColor: OwnerTheme.colors.primary,
-                    }}
-                    onPress={() =>
-                      void Share.share({
-                        title: 'PGwala Password Reset',
-                        message: `Hi ${profile.fullName}, your PGwala password has been reset.\n${
-                          resetPwdResult.email ? `Email: ${resetPwdResult.email}\n` : ''
-                        }New Password: ${resetPwdResult.password}`,
-                      })
-                    }>
-                    <Share2 size={15} color="#FFFFFF" />
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>
-                      Share
-                    </Text>
-                  </Pressable>
-                </View>
-              </>
-            ) : (
-              <>
-                <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <TextInput
-                    style={{
-                      flex: 1,
-                      borderWidth: 1,
-                      borderColor: '#CBD5E1',
-                      borderRadius: 10,
-                      paddingHorizontal: 12,
-                      paddingVertical: 10,
-                      fontSize: 15,
-                      fontWeight: '700',
-                      color: '#0F172A',
-                      backgroundColor: '#F8FAFC',
-                    }}
-                    value={resetPwdDraft}
-                    onChangeText={setResetPwdDraft}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    editable={!resettingPwd}
-                  />
-                  <Pressable
-                    style={{
-                      width: 42,
-                      height: 42,
-                      borderRadius: 10,
-                      backgroundColor: '#E0F2FE',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                    onPress={() => setResetPwdDraft(generateResidentTempPassword())}>
-                    <RefreshCw size={16} color={OwnerTheme.colors.primary} />
-                  </Pressable>
-                </View>
-
-                <Pressable
-                  disabled={resettingPwd}
-                  style={{
-                    backgroundColor: OwnerTheme.colors.primary,
-                    borderRadius: 10,
-                    paddingVertical: 12,
-                    alignItems: 'center',
-                    opacity: resettingPwd ? 0.6 : 1,
-                  }}
-                  onPress={() => void handleConfirmResetPassword()}>
-                  {resettingPwd ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
-                      Set New Password
-                    </Text>
-                  )}
-                </Pressable>
-              </>
-            )}
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        fullName={profile.fullName}
+        roomNumber={profile.roomNumber}
+        phoneNumber={profile.phoneNumber}
+        hasPhone={hasPhone}
+        draftPassword={resetPwdDraft}
+        resetting={resettingPwd}
+        result={resetPwdResult}
+        onChangeDraft={setResetPwdDraft}
+        onRegenerate={() => setResetPwdDraft(generateResidentTempPassword())}
+        onConfirm={() => void handleConfirmResetPassword()}
+        onClose={() => setResetPwdModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -956,6 +692,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: OwnerTheme.colors.background,
+  },
+  flexOne: {
+    flex: 1,
   },
   statePad: {
     flex: 1,
@@ -968,128 +707,44 @@ const styles = StyleSheet.create({
     paddingBottom: OwnerTheme.spacing.xxxl,
     gap: 12,
   },
-  summaryCard: {
-    backgroundColor: '#0F172A',
-    borderRadius: 18,
-    padding: 16,
-    gap: 12,
+  errorMargin: {
+    marginBottom: 12,
   },
-  summaryTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  residentName: {
-    fontSize: 21,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: -0.3,
-  },
-  roomBedSub: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#94A3B8',
-    marginTop: 2,
-  },
-  summaryBadgeCol: {
-    alignItems: 'flex-end',
-    gap: 6,
-  },
-  heroFinanceRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  heroFinancePill: {
-    flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.07)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  heroFinanceLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#94A3B8',
-  },
-  heroFinanceValue: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginTop: 2,
-  },
-  phoneRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  phoneLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  phoneText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#F1F5F9',
-  },
-  phoneTogglePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  phoneToggleText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#38BDF8',
-  },
-  contactButtonsRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  contactBtn: {
-    flex: 1,
-    height: 42,
-    borderRadius: 12,
-    borderWidth: 1,
+  resetPwdBtn: {
+    marginTop: 4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#E0F2FE',
+    borderWidth: 1,
+    borderColor: '#BAE6FD',
   },
-  callBtn: {
-    backgroundColor: 'rgba(56,189,248,0.14)',
-    borderColor: 'rgba(56,189,248,0.3)',
-  },
-  callBtnText: {
-    fontSize: 14,
+  resetPwdBtnText: {
+    fontSize: 13,
     fontWeight: '700',
-    color: '#38BDF8',
+    color: OwnerTheme.colors.primary,
   },
-  whatsappBtn: {
-    backgroundColor: 'rgba(16,185,129,0.14)',
-    borderColor: 'rgba(16,185,129,0.32)',
+  deleteResidentBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
   },
-  whatsappBtnText: {
-    fontSize: 14,
+  deleteResidentBtnText: {
+    fontSize: 13,
     fontWeight: '700',
-    color: '#34D399',
-  },
-  contactBtnDisabled: {
-    opacity: 0.45,
+    color: '#DC2626',
   },
   pressedFade: {
     opacity: 0.78,
-  },
-  pressedSoft: {
-    backgroundColor: 'rgba(255,255,255,0.12)',
   },
 });
