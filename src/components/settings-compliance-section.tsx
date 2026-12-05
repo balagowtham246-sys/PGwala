@@ -22,6 +22,7 @@ import {
 
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useModalBackHandler } from '@/hooks/use-modal-back-handler';
 import { invokeEdgeFunction } from '@/lib/edge-functions';
 import { extractErrorMessage } from '@/lib/error-utils';
@@ -38,6 +39,7 @@ export function SettingsComplianceSection({
   userEmail?: string | null;
 }) {
   const { signOut } = useAuth();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const [dialog, setDialog] = useState<ComplianceDialogKind>(null);
   const [deleting, setDeleting] = useState(false);
   const colors = OwnerTheme.colors;
@@ -45,6 +47,7 @@ export function SettingsComplianceSection({
   useModalBackHandler(dialog !== null && !deleting, () => setDialog(null));
 
   const handleConfirmDeleteAccount = () => {
+    if (guardReadOnly('deleting account')) return;
     if (deleting) return;
     Alert.alert(
       'Delete Account Permanently?',

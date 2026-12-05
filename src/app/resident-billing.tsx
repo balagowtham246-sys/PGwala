@@ -23,6 +23,7 @@ import { RoleBottomNav } from '@/components/ui/bottom-nav';
 import { BillingSkeleton, OwnerHeader } from '@/components/ui/owner';
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useResident } from '@/context/resident-context';
 import { useToast } from '@/context/toast-context';
 import {
@@ -44,6 +45,7 @@ export default function SimplifiedStudentBillingScreen() {
   const { user } = useAuth();
   const { resident: sharedResident } = useResident();
   const { showToast } = useToast();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const userId = user?.id;
 
   const [manualRefreshing, setManualRefreshing] = useState(false);
@@ -212,6 +214,7 @@ export default function SimplifiedStudentBillingScreen() {
 
   // Withdraw a pending payment proof so the resident can pay or re-upload
   const handleWithdrawProof = (bill: StudentBillCardItem) => {
+    if (guardReadOnly('withdrawing payment proof')) return;
     const report = bill.pending_report;
     if (!report || report.status !== 'pending' || withdrawingReportId) return;
 
@@ -266,6 +269,7 @@ export default function SimplifiedStudentBillingScreen() {
 
   // Launch owner UPI deep link and prompt resident to upload proof
   const handlePayNow = async (bill: StudentBillCardItem) => {
+    if (guardReadOnly('UPI payment')) return;
     const upiUrl = buildUpiPaymentUrl({
       upiId: ownerUpiId,
       payeeName: ownerUpiPayeeName || propertyName,
@@ -290,6 +294,7 @@ export default function SimplifiedStudentBillingScreen() {
 
   // Submit payment proof
   const handleSubmitPaymentProof = async () => {
+    if (guardReadOnly('submitting payment proof')) return;
     if (
       !selectedBillForPayment ||
       paymentProofMutation.isPending ||

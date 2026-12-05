@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/owner';
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useResident } from '@/context/resident-context';
 import { useToast } from '@/context/toast-context';
 import { useOfflineMutation } from '@/hooks/use-offline-mutation';
@@ -82,6 +83,7 @@ function prefsStorageKey(userId?: string): string {
 
 export default function StudentNotificationsScreen() {
   const { user } = useAuth();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const { resident: sharedResident, patchResident } = useResident();
   const { showToast } = useToast();
   const userId = user?.id;
@@ -200,6 +202,7 @@ export default function StudentNotificationsScreen() {
   };
 
   const handleUpdatePrefs = (patch: Partial<ResidentNotifPrefs>) => {
+    if (guardReadOnly('changing notification preferences')) return;
     const next: ResidentNotifPrefs = {
       ...prefs,
       ...patch,
@@ -211,6 +214,7 @@ export default function StudentNotificationsScreen() {
   };
 
   const handleToggleFoodMealUpdates = async (nextValue: boolean) => {
+    if (guardReadOnly('changing meal alert preferences')) return;
     if (savingFoodOptIn) return;
     const previous = prefs;
     const next: ResidentNotifPrefs = {
@@ -242,6 +246,7 @@ export default function StudentNotificationsScreen() {
   };
 
   const handleEnablePush = async () => {
+    if (guardReadOnly('updating push notifications')) return;
     if (enablingPush) return;
     if (Platform.OS === 'web') {
       Alert.alert(

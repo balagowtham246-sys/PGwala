@@ -67,6 +67,8 @@ function unwrapResident(
 export interface InboxPage {
   items: InboxItem[];
   hasMore: boolean;
+  hasMoreLogs?: boolean;
+  hasMoreComplaints?: boolean;
 }
 
 const DEFAULT_INBOX_PAGE_SIZE = 30;
@@ -77,7 +79,12 @@ export async function fetchOwnerInboxPage(
   options?: { forceRefresh?: boolean; pageSize?: number; offset?: number }
 ): Promise<ServiceResult<InboxPage>> {
   if (!ownerId || !propertyId) {
-    return ok({ items: [], hasMore: false });
+    return ok({
+      items: [],
+      hasMore: false,
+      hasMoreLogs: false,
+      hasMoreComplaints: false,
+    });
   }
 
   const pageSize = Math.max(1, options?.pageSize ?? DEFAULT_INBOX_PAGE_SIZE);
@@ -86,11 +93,28 @@ export async function fetchOwnerInboxPage(
 
   const cacheKey = `${INBOX_CACHE_PREFIX}${ownerId}:${propertyId}`;
   if (isFirstPage && !options?.forceRefresh) {
-    const entry = await getCachedEntry<InboxItem[]>(cacheKey);
+    const entry = await getCachedEntry<InboxPage | InboxItem[]>(cacheKey);
     if (entry && !entry.isStale) {
+      if (Array.isArray(entry.data)) {
+        // Legacy cache shape fallback: count per-source rather than merged total
+        const gateLen = entry.data.filter(
+          (i) => i.type === 'gate_entry' || i.type === 'gate_exit'
+        ).length;
+        const complaintLen = entry.data.filter((i) => i.type === 'complaint').length;
+        const hasMoreLogs = gateLen >= pageSize;
+        const hasMoreComplaints = complaintLen >= pageSize;
+        return ok({
+          items: entry.data,
+          hasMore: hasMoreLogs || hasMoreComplaints,
+          hasMoreLogs,
+          hasMoreComplaints,
+        });
+      }
       return ok({
-        items: entry.data,
-        hasMore: entry.data.length >= pageSize,
+        items: entry.data.items,
+        hasMore: Boolean(entry.data.hasMore),
+        hasMoreLogs: Boolean(entry.data.hasMoreLogs),
+        hasMoreComplaints: Boolean(entry.data.hasMoreComplaints),
       });
     }
   }
@@ -208,13 +232,19 @@ export async function fetchOwnerInboxPage(
       (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
     );
 
-    if (isFirstPage) {
-      await setCached(cacheKey, items, 20_000);
-    }
-    return ok({
+    const hasMoreLogs = logsCount >= pageSize;
+    const hasMoreComplaints = complaintsCount >= pageSize;
+    const pageResult: InboxPage = {
       items,
-      hasMore: logsCount >= pageSize || complaintsCount >= pageSize,
-    });
+      hasMore: hasMoreLogs || hasMoreComplaints,
+      hasMoreLogs,
+      hasMoreComplaints,
+    };
+
+    if (isFirstPage) {
+      await setCached(cacheKey, pageResult, 20_000);
+    }
+    return ok(pageResult);
   } catch (err) {
     return fail(err, 'Failed to load notification center.');
   } finally {

@@ -15,6 +15,10 @@ import { Bell, Building2, ChevronRight, LogOut, Megaphone, ShieldCheck } from 'l
 
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import {
+  useDevPreview,
+  useDevPreviewReadOnlyGuard,
+} from '@/context/dev-preview-context';
 import { useResident } from '@/context/resident-context';
 import { formatRoomLabel } from '@/lib/ux-utils';
 import { OwnerHeader } from '@/components/ui/owner';
@@ -23,13 +27,20 @@ import { SettingsComplianceSection } from '@/components/settings-compliance-sect
 
 export default function ResidentSettingsScreen() {
   const { user, profile, signOut } = useAuth();
+  const { isReadOnlyPreview } = useDevPreview();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const { resident } = useResident();
   const colors = OwnerTheme.colors;
+  const displayName =
+    isReadOnlyPreview && resident?.fullName
+      ? resident.fullName
+      : profile?.full_name;
   const summary = resident
     ? { roomNumber: resident.roomNumber, propertyName: resident.propertyName }
     : null;
 
   const handleLogout = async () => {
+    if (guardReadOnly('logging out')) return;
     if (Platform.OS === 'web') {
       const confirmed =
         typeof window !== 'undefined'
@@ -84,11 +95,11 @@ export default function ResidentSettingsScreen() {
           ]}
           onPress={() => router.push('/resident-accommodation')}>
           <View style={[styles.avatarCircle, { backgroundColor: colors.primary }]}>
-            <Text style={styles.avatarText}>{getInitials(profile?.full_name)}</Text>
+            <Text style={styles.avatarText}>{getInitials(displayName)}</Text>
           </View>
           <View style={styles.profileInfo}>
             <Text style={[styles.profileName, { color: '#FFFFFF' }]}>
-              {profile?.full_name || 'Resident'}
+              {displayName || 'Resident'}
             </Text>
             <Text style={[styles.profileSubtitle, { color: '#94A3B8' }]} numberOfLines={1}>
               {summary

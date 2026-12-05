@@ -182,11 +182,11 @@ serve(async (req) => {
       });
     }
 
-    if (trimmedPhone && trimmedPhone.length < 10) {
+    if (trimmedPhone && !normalizedPhone10) {
       return jsonResponse(400, {
         success: false,
         code: 'VALIDATION_ERROR',
-        error: 'Phone number must be at least 10 digits when provided.',
+        error: 'Phone number must contain at least 10 digits when provided.',
       });
     }
 
@@ -208,7 +208,7 @@ serve(async (req) => {
 
     const { data: propData, error: propError } = await adminClient
       .from('properties')
-      .select('id, name, owner_id, is_active')
+      .select('id, name, owner_id, gender_type, is_active')
       .eq('id', trimmedPropertyId)
       .eq('owner_id', callerUser.id)
       .eq('is_active', true)
@@ -220,6 +220,40 @@ serve(async (req) => {
         code: 'FORBIDDEN',
         error: 'Access denied: you do not own this PG property or the property is inactive.',
       });
+    }
+
+    // 3b. Enforce property gender policy server-side
+    if (
+      validGender &&
+      ((propData.gender_type === 'girls' && validGender !== 'female') ||
+        (propData.gender_type === 'boys' && validGender !== 'male'))
+    ) {
+      const policyLabel = propData.gender_type === 'girls' ? 'Girls-only' : 'Boys-only';
+      return jsonResponse(400, {
+        success: false,
+        code: 'GENDER_MISMATCH',
+        error: `${propData.name} is configured as a ${policyLabel} property.`,
+      });
+    }
+
+    // 3c. Prevent bed double-booking when bed_label is specified
+    if (trimmedBedLabel) {
+      const { data: takenBed } = await adminClient
+        .from('residents')
+        .select('id, full_name')
+        .eq('property_id', trimmedPropertyId)
+        .eq('room_number', trimmedRoom)
+        .ilike('bed_label', trimmedBedLabel)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (takenBed) {
+        return jsonResponse(409, {
+          success: false,
+          code: 'BED_TAKEN',
+          error: `${trimmedBedLabel} in Room ${trimmedRoom} is already occupied by ${takenBed.full_name || 'another resident'}.`,
+        });
+      }
     }
 
     // 4. Check for duplicate active resident profile in the same property and room

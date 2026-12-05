@@ -26,6 +26,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useResident } from '@/context/resident-context';
 import { extractErrorMessage } from '@/lib/error-utils';
 import { getChatLastSeenStorageKey } from '@/lib/resident-home-utils';
@@ -62,6 +63,7 @@ interface CurrentResident {
 export default function StudentChatScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const { resident: sharedResident, refreshResident } = useResident();
   const [loading, setLoading] = useState(true);
   const [resident, setResident] = useState<CurrentResident | null>(null);
@@ -298,6 +300,7 @@ export default function StudentChatScreen() {
 
   // Handle Send Message
   const handleSendMessage = async () => {
+    if (guardReadOnly('sending chat messages')) return;
     const text = inputText.trim();
     if (!text || !resident || sending) return;
 
@@ -326,6 +329,7 @@ export default function StudentChatScreen() {
 
   // Handle Soft-Delete Message
   const handlePromptDelete = (msg: ChatMessage) => {
+    if (guardReadOnly('deleting chat messages')) return;
     if (msg.resident_id !== resident?.id || msg.is_deleted) return;
 
     Alert.alert(

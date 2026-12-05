@@ -11,6 +11,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { useAuth } from '@/context/auth-context';
+import { useDevPreview } from '@/context/dev-preview-context';
 import { extractErrorMessage } from '@/lib/error-utils';
 import { endTrace, recordRoundTrip, startTrace } from '@/lib/perf-monitor';
 import { getCachedEntry, invalidatePrefix, setCached } from '@/lib/query-cache';
@@ -138,35 +139,43 @@ async function readLocalJson<T>(key: string): Promise<T | null> {
 }
 
 async function fetchResidentContextFromNetwork(
-  userId: string
+  userId: string,
+  previewResidentId?: string | null
 ): Promise<ResidentContextData | null> {
-  const traceLabel = `resident-context:${userId}`;
+  const traceLabel = previewResidentId
+    ? `resident-context:preview:${previewResidentId}`
+    : `resident-context:${userId}`;
   startTrace(traceLabel);
   try {
     let row: RawResidentJoin | null = null;
 
-    const richRes = await supabase
+    const richQuery = supabase
       .from('residents')
       .select(
         'id, property_id, full_name, room_number, bed_label, joining_date, monthly_rent_paise, deposit_paise, emergency_contact, meal_opt_in, property:properties(name, address, owner_id, upi_id, upi_payee_name, wifi_ssid, wifi_password, curfew_time)'
       )
-      .eq('profile_id', userId)
-      .eq('is_active', true)
-      .maybeSingle();
+      .eq('is_active', true);
+
+    const richRes = await (previewResidentId
+      ? richQuery.eq('id', previewResidentId)
+      : richQuery.eq('profile_id', userId)
+    ).maybeSingle();
     recordRoundTrip(traceLabel, 1);
 
     if (richRes.error) {
       if (!isMissingSchemaOrPermission(richRes.error)) {
         throw richRes.error;
       }
-      const basicRes = await supabase
+      const basicQuery = supabase
         .from('residents')
         .select(
           'id, property_id, full_name, room_number, monthly_rent_paise, property:properties(name, address, owner_id)'
         )
-        .eq('profile_id', userId)
-        .eq('is_active', true)
-        .maybeSingle();
+        .eq('is_active', true);
+      const basicRes = await (previewResidentId
+        ? basicQuery.eq('id', previewResidentId)
+        : basicQuery.eq('profile_id', userId)
+      ).maybeSingle();
       recordRoundTrip(traceLabel, 1);
       if (basicRes.error) {
         throw basicRes.error;
@@ -304,8 +313,16 @@ async function fetchResidentContextFromNetwork(
 
 export function ResidentProvider({ children }: { children: React.ReactNode }) {
   const { user, profile } = useAuth();
+  const { devPreviewActive, selectedPreviewResidentId } = useDevPreview();
   const userId = user?.id ?? null;
   const isStudent = profile?.role === 'student';
+  const activePreviewResidentId =
+    !isStudent && devPreviewActive ? selectedPreviewResidentId : null;
+  const canLoadResident =
+    Boolean(userId) && (isStudent || Boolean(activePreviewResidentId));
+  const lookupKey = activePreviewResidentId
+    ? `preview:${activePreviewResidentId}`
+    : (userId ?? '');
 
   const [resident, setResident] = useState<ResidentContextData | null>(null);
   const [loadingResident, setLoadingResident] = useState<boolean>(false);
@@ -313,7 +330,7 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
 
   const mountedRef = useRef(true);
   const inFlightRef = useRef<{
-    userId: string;
+    lookupKey: string;
     promise: Promise<ResidentContextData | null>;
   } | null>(null);
 
@@ -326,7 +343,7 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
 
   const refreshResident = useCallback(
     async (force = false): Promise<ResidentContextData | null> => {
-      if (!userId || !isStudent) {
+      if (!userId || !canLoadResident) {
         if (mountedRef.current) {
           setResident(null);
           setResidentError(null);
@@ -335,7 +352,7 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
 
-      const cacheKey = `${RESIDENT_CONTEXT_CACHE_PREFIX}${userId}`;
+      const cacheKey = `${RESIDENT_CONTEXT_CACHE_PREFIX}${lookupKey}`;
 
       if (!force) {
         const entry = await getCachedEntry<ResidentContextData | null>(cacheKey);
@@ -351,7 +368,7 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (inFlightRef.current?.userId === userId) {
+      if (inFlightRef.current?.lookupKey === lookupKey) {
         return inFlightRef.current.promise;
       }
 
@@ -367,7 +384,10 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
           if (force) {
             await invalidatePrefix(cacheKey);
           }
-          const fresh = await fetchResidentContextFromNetwork(userId);
+          const fresh = await fetchResidentContextFromNetwork(
+            userId,
+            activePreviewResidentId
+          );
           await setCached(cacheKey, fresh, RESIDENT_CONTEXT_TTL_MS);
           if (mountedRef.current) {
             setResident(fresh);
@@ -381,7 +401,7 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
           }
           return null;
         } finally {
-          if (inFlightRef.current?.userId === userId) {
+          if (inFlightRef.current?.lookupKey === lookupKey) {
             inFlightRef.current = null;
           }
           if (mountedRef.current) {
@@ -390,10 +410,10 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
         }
       })();
 
-      inFlightRef.current = { userId, promise: run };
+      inFlightRef.current = { lookupKey, promise: run };
       return run;
     },
-    [userId, isStudent]
+    [userId, canLoadResident, lookupKey, activePreviewResidentId]
   );
 
   const patchResident = useCallback(
@@ -401,9 +421,9 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
       setResident((prev) => {
         if (!prev) return prev;
         const next = { ...prev, ...patch };
-        if (userId) {
+        if (lookupKey) {
           void setCached(
-            `${RESIDENT_CONTEXT_CACHE_PREFIX}${userId}`,
+            `${RESIDENT_CONTEXT_CACHE_PREFIX}${lookupKey}`,
             next,
             RESIDENT_CONTEXT_TTL_MS
           );
@@ -411,21 +431,21 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [userId]
+    [lookupKey]
   );
 
   useEffect(() => {
     let cancelled = false;
     const timer = setTimeout(() => {
       if (cancelled) return;
-      if (!userId || !isStudent) {
+      if (!userId || !canLoadResident) {
         inFlightRef.current = null;
         setResident(null);
         setResidentError(null);
         setLoadingResident(false);
         return;
       }
-      if (inFlightRef.current && inFlightRef.current.userId !== userId) {
+      if (inFlightRef.current && inFlightRef.current.lookupKey !== lookupKey) {
         inFlightRef.current = null;
         setResident(null);
       }
@@ -435,17 +455,17 @@ export function ResidentProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [userId, isStudent, refreshResident]);
+  }, [userId, canLoadResident, lookupKey, refreshResident]);
 
   useEffect(() => {
-    if (!userId || !isStudent) return;
+    if (!userId || !canLoadResident) return;
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         void refreshResident(false);
       }
     });
     return () => sub.remove();
-  }, [userId, isStudent, refreshResident]);
+  }, [userId, canLoadResident, refreshResident]);
 
   const value = useMemo<ResidentContextType>(
     () => ({

@@ -17,7 +17,10 @@ export function useStudentBillingQuery(
   userId: string | undefined,
   residentContext: PreResolvedStudentContext | null
 ) {
-  const queryKey = queryKeys.billing.student(userId ?? '');
+  const queryKey = queryKeys.billing.student(
+    userId ?? '',
+    residentContext?.residentId
+  );
 
   return useQuery<StudentBillingSnapshot, Error>({
     queryKey,

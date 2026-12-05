@@ -2,7 +2,6 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -44,6 +43,8 @@ import {
   markInboxItemRead,
 } from '@/services/notification-center.service';
 
+const INBOX_PAGE_SIZE = 30;
+
 function getPriorityBadgeVariant(priority: string): StatusBadgeVariant {
   const normalized = priority.trim().toLowerCase();
   if (normalized === 'urgent') return 'danger';
@@ -52,28 +53,142 @@ function getPriorityBadgeVariant(priority: string): StatusBadgeVariant {
   return 'neutral';
 }
 
+function InboxSeparator() {
+  return <View style={styles.separator} />;
+}
+
+function InboxCategoryIcon({ item }: { item: InboxItem }) {
+  if (item.type === 'gate_exit') {
+    return (
+      <View
+        style={[
+          styles.iconCircle,
+          { backgroundColor: OwnerTheme.colors.warningLight },
+        ]}>
+        <LogOut size={17} color={OwnerTheme.colors.warning} />
+      </View>
+    );
+  }
+  if (item.type === 'gate_entry') {
+    return (
+      <View
+        style={[
+          styles.iconCircle,
+          { backgroundColor: OwnerTheme.colors.successLight },
+        ]}>
+        <LogIn size={17} color={OwnerTheme.colors.success} />
+      </View>
+    );
+  }
+  const isUrgentOrHigh =
+    item.priority?.toLowerCase() === 'urgent' ||
+    item.priority?.toLowerCase() === 'high';
+  return (
+    <View
+      style={[
+        styles.iconCircle,
+        {
+          backgroundColor: isUrgentOrHigh
+            ? OwnerTheme.colors.dangerLight
+            : OwnerTheme.colors.primaryLight,
+        },
+      ]}>
+      <Wrench
+        size={17}
+        color={
+          isUrgentOrHigh ? OwnerTheme.colors.danger : OwnerTheme.colors.primary
+        }
+      />
+    </View>
+  );
+}
+
+const InboxItemRow = React.memo(function InboxItemRow({
+  item,
+  onPress,
+}: {
+  item: InboxItem;
+  onPress: (item: InboxItem) => void;
+}) {
+  const timeLabel = formatGateEventTimestamp(item.timestamp);
+  const priorityLabel = item.priority ? toSentenceCaseStatus(item.priority) : '';
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${item.title}${!item.isRead ? ', unread' : ''}`}
+      onPress={() => onPress(item)}
+      style={({ pressed }) => [
+        styles.itemCard,
+        !item.isRead && styles.itemCardUnread,
+        pressed && styles.itemCardPressed,
+      ]}>
+      <InboxCategoryIcon item={item} />
+
+      <View style={styles.itemBody}>
+        <View style={styles.itemTopRow}>
+          <View style={styles.titleRow}>
+            {!item.isRead && <View style={styles.unreadDot} />}
+            <Text
+              style={[
+                styles.itemTitle,
+                !item.isRead && styles.itemTitleUnread,
+              ]}
+              numberOfLines={2}>
+              {item.title}
+            </Text>
+          </View>
+          {timeLabel ? (
+            <Text style={styles.itemTimestamp}>{timeLabel}</Text>
+          ) : null}
+        </View>
+
+        <Text style={styles.itemSubtitle} numberOfLines={2}>
+          {item.subtitle}
+        </Text>
+
+        {priorityLabel ? (
+          <View style={styles.badgeRow}>
+            <StatusBadge
+              label={priorityLabel}
+              variant={getPriorityBadgeVariant(priorityLabel)}
+              size="sm"
+            />
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+});
+
 export default function NotificationCenterScreen() {
   const { user } = useAuth();
-  const { selectedProperty, selectedPropertyId, loadingProperties } = useProperty();
+  const { selectedProperty, selectedPropertyId, loadingProperties } =
+    useProperty();
   const userId = user?.id ?? null;
 
-  const INBOX_PAGE_SIZE = 30;
   const [items, setItems] = useState<InboxItem[]>([]);
   const [filter, setFilter] = useState<InboxFilterTab>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
+  const [hasMoreLogs, setHasMoreLogs] = useState(false);
+  const [hasMoreComplaints, setHasMoreComplaints] = useState(false);
   const [pageOffset, setPageOffset] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const requestSeqRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const loadMoreBlockedRef = useRef(false);
 
   const fetchLatestInbox = useCallback(
     async (forceRefresh: boolean, showSpinner = false) => {
       if (!userId || !selectedPropertyId) {
         setItems([]);
         setHasMore(false);
+        setHasMoreLogs(false);
+        setHasMoreComplaints(false);
         setPageOffset(0);
         setErrorMessage(null);
         setLoading(false);
@@ -84,6 +199,7 @@ export default function NotificationCenterScreen() {
       if (showSpinner) {
         setLoading(true);
       }
+      loadMoreBlockedRef.current = false;
       const seq = ++requestSeqRef.current;
       const res = await fetchOwnerInboxPage(userId, selectedPropertyId, {
         forceRefresh,
@@ -95,6 +211,8 @@ export default function NotificationCenterScreen() {
       if (res.ok) {
         setItems(res.data.items);
         setHasMore(res.data.hasMore);
+        setHasMoreLogs(res.data.hasMoreLogs ?? res.data.hasMore);
+        setHasMoreComplaints(res.data.hasMoreComplaints ?? res.data.hasMore);
         setPageOffset(INBOX_PAGE_SIZE);
         setErrorMessage(null);
       } else {
@@ -106,27 +224,76 @@ export default function NotificationCenterScreen() {
     [userId, selectedPropertyId]
   );
 
+  const canLoadMoreForActiveFilter =
+    filter === 'gate'
+      ? hasMoreLogs
+      : filter === 'complaints'
+        ? hasMoreComplaints
+        : hasMore;
+
   const loadMoreInbox = useCallback(async () => {
-    if (!userId || !selectedPropertyId || loadingMore || !hasMore) return;
+    if (
+      !userId ||
+      !selectedPropertyId ||
+      loading ||
+      refreshing ||
+      loadingMoreRef.current ||
+      loadMoreBlockedRef.current ||
+      !canLoadMoreForActiveFilter ||
+      items.length === 0
+    ) {
+      return;
+    }
+
+    loadingMoreRef.current = true;
     setLoadingMore(true);
+    const seq = requestSeqRef.current;
     try {
       const res = await fetchOwnerInboxPage(userId, selectedPropertyId, {
         forceRefresh: true,
         pageSize: INBOX_PAGE_SIZE,
         offset: pageOffset,
       });
+      if (seq !== requestSeqRef.current) return;
+
       if (res.ok) {
+        let addedCount = 0;
         setItems((prev) => {
           const seen = new Set(prev.map((entry) => entry.id));
-          return [...prev, ...res.data.items.filter((entry) => !seen.has(entry.id))];
+          const uniqueNext = res.data.items.filter(
+            (entry) => !seen.has(entry.id)
+          );
+          addedCount = uniqueNext.length;
+          return uniqueNext.length > 0 ? [...prev, ...uniqueNext] : prev;
         });
-        setHasMore(res.data.hasMore);
+
+        const nextHasMoreLogs = res.data.hasMoreLogs ?? res.data.hasMore;
+        const nextHasMoreComplaints =
+          res.data.hasMoreComplaints ?? res.data.hasMore;
+        const nextHasMore =
+          addedCount > 0 && (nextHasMoreLogs || nextHasMoreComplaints);
+
+        setHasMore(nextHasMore);
+        setHasMoreLogs(addedCount > 0 && nextHasMoreLogs);
+        setHasMoreComplaints(addedCount > 0 && nextHasMoreComplaints);
         setPageOffset((prev) => prev + INBOX_PAGE_SIZE);
+      } else {
+        // Prevent continuous onEndReached retry loop if a pagination request fails
+        loadMoreBlockedRef.current = true;
       }
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [userId, selectedPropertyId, loadingMore, hasMore, pageOffset]);
+  }, [
+    userId,
+    selectedPropertyId,
+    loading,
+    refreshing,
+    canLoadMoreForActiveFilter,
+    items.length,
+    pageOffset,
+  ]);
 
   useFocusEffect(
     useCallback(() => {
@@ -150,7 +317,9 @@ export default function NotificationCenterScreen() {
   }, [userId, selectedPropertyId, fetchLatestInbox]);
 
   const gateCount = useMemo(
-    () => items.filter((i) => i.type === 'gate_entry' || i.type === 'gate_exit').length,
+    () =>
+      items.filter((i) => i.type === 'gate_entry' || i.type === 'gate_exit')
+        .length,
     [items]
   );
 
@@ -175,7 +344,9 @@ export default function NotificationCenterScreen() {
 
   const filteredItems = useMemo(() => {
     if (filter === 'gate') {
-      return items.filter((i) => i.type === 'gate_entry' || i.type === 'gate_exit');
+      return items.filter(
+        (i) => i.type === 'gate_entry' || i.type === 'gate_exit'
+      );
     }
     if (filter === 'complaints') {
       return items.filter((i) => i.type === 'complaint');
@@ -183,77 +354,81 @@ export default function NotificationCenterScreen() {
     return items;
   }, [items, filter]);
 
-  const handleMarkAllRead = async () => {
+  const handleMarkAllRead = useCallback(async () => {
     if (!userId || !selectedPropertyId || unreadCount === 0) return;
     triggerSelectionHaptic();
     const allIds = items.map((i) => i.id);
     setItems((prev) => prev.map((entry) => ({ ...entry, isRead: true })));
     await markAllInboxRead(userId, selectedPropertyId, allIds);
-  };
+  }, [items, selectedPropertyId, unreadCount, userId]);
 
-  const handlePressItem = async (item: InboxItem) => {
-    triggerSelectionHaptic();
-    if (userId && selectedPropertyId && !item.isRead) {
-      setItems((prev) =>
-        prev.map((entry) => (entry.id === item.id ? { ...entry, isRead: true } : entry))
-      );
-      void markInboxItemRead(userId, selectedPropertyId, item.id);
-    }
+  const handlePressItem = useCallback(
+    (item: InboxItem) => {
+      triggerSelectionHaptic();
+      if (userId && selectedPropertyId && !item.isRead) {
+        setItems((prev) =>
+          prev.map((entry) =>
+            entry.id === item.id ? { ...entry, isRead: true } : entry
+          )
+        );
+        void markInboxItemRead(userId, selectedPropertyId, item.id);
+      }
 
-    if (item.routeTarget === '/resident-profile' && item.residentId) {
-      router.push({
-        pathname: '/resident-profile',
-        params: { id: item.residentId, residentId: item.residentId },
-      } as Href);
-      return;
-    }
+      if (item.routeTarget === '/resident-profile' && item.residentId) {
+        router.push({
+          pathname: '/resident-profile',
+          params: { id: item.residentId, residentId: item.residentId },
+        } as Href);
+        return;
+      }
 
-    router.push(item.routeTarget as Href);
-  };
+      router.push(item.routeTarget as Href);
+    },
+    [selectedPropertyId, userId]
+  );
 
-  const renderCategoryIcon = (item: InboxItem) => {
-    if (item.type === 'gate_exit') {
-      return (
-        <View
-          style={[
-            styles.iconCircle,
-            { backgroundColor: OwnerTheme.colors.warningLight },
-          ]}>
-          <LogOut size={17} color={OwnerTheme.colors.warning} />
-        </View>
-      );
-    }
-    if (item.type === 'gate_entry') {
-      return (
-        <View
-          style={[
-            styles.iconCircle,
-            { backgroundColor: OwnerTheme.colors.successLight },
-          ]}>
-          <LogIn size={17} color={OwnerTheme.colors.success} />
-        </View>
-      );
-    }
-    const isUrgentOrHigh =
-      item.priority?.toLowerCase() === 'urgent' ||
-      item.priority?.toLowerCase() === 'high';
+  const renderItem = useCallback(
+    ({ item }: { item: InboxItem }) => (
+      <InboxItemRow item={item} onPress={handlePressItem} />
+    ),
+    [handlePressItem]
+  );
+
+  const keyExtractor = useCallback((item: InboxItem) => item.id, []);
+
+  const handleEndReached = useCallback(() => {
+    if (filteredItems.length === 0) return;
+    void loadMoreInbox();
+  }, [filteredItems.length, loadMoreInbox]);
+
+  const listHeader = useMemo(() => {
+    if (!selectedPropertyId) return undefined;
     return (
-      <View
-        style={[
-          styles.iconCircle,
-          {
-            backgroundColor: isUrgentOrHigh
-              ? OwnerTheme.colors.dangerLight
-              : OwnerTheme.colors.primaryLight,
-          },
-        ]}>
-        <Wrench
-          size={17}
-          color={isUrgentOrHigh ? OwnerTheme.colors.danger : OwnerTheme.colors.primary}
+      <View style={styles.headerFilterWrap}>
+        <SegmentedFilter
+          options={filterOptions}
+          activeKey={filter}
+          onSelect={(next) => {
+            triggerSelectionHaptic();
+            setFilter(next);
+          }}
         />
+        {errorMessage && items.length > 0 && (
+          <ErrorState
+            message={errorMessage}
+            onRetry={() => void fetchLatestInbox(true)}
+          />
+        )}
       </View>
     );
-  };
+  }, [
+    selectedPropertyId,
+    filterOptions,
+    filter,
+    errorMessage,
+    items.length,
+    fetchLatestInbox,
+  ]);
 
   const renderEmptyFilterState = () => {
     if (filter === 'gate') {
@@ -318,68 +493,15 @@ export default function NotificationCenterScreen() {
 
       <FlatList
         data={showListRows ? filteredItems : []}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => {
-          const timeLabel = formatGateEventTimestamp(item.timestamp);
-          const priorityLabel = item.priority
-            ? toSentenceCaseStatus(item.priority)
-            : '';
-
-          return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${item.title}${!item.isRead ? ', unread' : ''}`}
-              onPress={() => void handlePressItem(item)}
-              style={({ pressed }) => [
-                styles.itemCard,
-                !item.isRead && styles.itemCardUnread,
-                pressed && styles.itemCardPressed,
-              ]}>
-              {renderCategoryIcon(item)}
-
-              <View style={styles.itemBody}>
-                <View style={styles.itemTopRow}>
-                  <View style={styles.titleRow}>
-                    {!item.isRead && <View style={styles.unreadDot} />}
-                    <Text
-                      style={[
-                        styles.itemTitle,
-                        !item.isRead && styles.itemTitleUnread,
-                      ]}
-                      numberOfLines={2}>
-                      {item.title}
-                    </Text>
-                  </View>
-                  {timeLabel ? (
-                    <Text style={styles.itemTimestamp}>{timeLabel}</Text>
-                  ) : null}
-                </View>
-
-                <Text style={styles.itemSubtitle} numberOfLines={2}>
-                  {item.subtitle}
-                </Text>
-
-                {priorityLabel ? (
-                  <View style={styles.badgeRow}>
-                    <StatusBadge
-                      label={priorityLabel}
-                      variant={getPriorityBadgeVariant(priorityLabel)}
-                      size="sm"
-                    />
-                  </View>
-                ) : null}
-              </View>
-            </Pressable>
-          );
-        }}
-        ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
+        ItemSeparatorComponent={InboxSeparator}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         initialNumToRender={12}
         maxToRenderPerBatch={12}
         windowSize={7}
-        removeClippedSubviews={Platform.OS === 'android'}
-        onEndReached={() => void loadMoreInbox()}
+        onEndReached={handleEndReached}
         onEndReachedThreshold={0.4}
         refreshControl={
           <RefreshControl
@@ -388,26 +510,7 @@ export default function NotificationCenterScreen() {
             colors={[OwnerTheme.colors.primary]}
           />
         }
-        ListHeaderComponent={
-          !selectedPropertyId ? undefined : (
-            <View style={{ gap: 12, marginBottom: 12 }}>
-              <SegmentedFilter
-                options={filterOptions}
-                activeKey={filter}
-                onSelect={(next) => {
-                  triggerSelectionHaptic();
-                  setFilter(next);
-                }}
-              />
-              {errorMessage && items.length > 0 && (
-                <ErrorState
-                  message={errorMessage}
-                  onRetry={() => void fetchLatestInbox(true)}
-                />
-              )}
-            </View>
-          )
-        }
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={
           loadingProperties && !selectedPropertyId ? (
             <LoadingState message="Loading property..." />
@@ -430,8 +533,11 @@ export default function NotificationCenterScreen() {
         }
         ListFooterComponent={
           loadingMore ? (
-            <View style={{ paddingVertical: 16, alignItems: 'center' }}>
-              <ActivityIndicator size="small" color={OwnerTheme.colors.primary} />
+            <View style={styles.footerLoader}>
+              <ActivityIndicator
+                size="small"
+                color={OwnerTheme.colors.primary}
+              />
             </View>
           ) : undefined
         }
@@ -444,6 +550,17 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: OwnerTheme.colors.background,
+  },
+  headerFilterWrap: {
+    gap: 12,
+    marginBottom: 12,
+  },
+  separator: {
+    height: 10,
+  },
+  footerLoader: {
+    paddingVertical: 16,
+    alignItems: 'center',
   },
   scrollContent: {
     padding: OwnerTheme.spacing.lg,
@@ -461,19 +578,14 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: OwnerTheme.radius.full,
     backgroundColor: OwnerTheme.colors.primaryLight,
-    borderWidth: 1,
-    borderColor: '#BAE6FD',
   },
   markAllBtnPressed: {
     opacity: 0.78,
   },
   markAllText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
     color: OwnerTheme.colors.primary,
-  },
-  listContainer: {
-    gap: 10,
   },
   itemCard: {
     flexDirection: 'row',
@@ -483,24 +595,22 @@ const styles = StyleSheet.create({
     borderRadius: OwnerTheme.radius.card,
     borderWidth: 1,
     borderColor: OwnerTheme.colors.border,
-    padding: 14,
+    padding: 13,
     ...OwnerTheme.shadow,
   },
   itemCardUnread: {
-    backgroundColor: OwnerTheme.colors.primarySoft,
+    backgroundColor: '#F0F9FF',
     borderColor: '#BAE6FD',
   },
   itemCardPressed: {
     opacity: 0.86,
-    transform: [{ scale: 0.99 }],
   },
   iconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    flexShrink: 0,
     marginTop: 1,
   },
   itemBody: {
@@ -518,22 +628,20 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
     minWidth: 0,
   },
   unreadDot: {
-    width: 8,
-    height: 8,
+    width: 7,
+    height: 7,
     borderRadius: 4,
     backgroundColor: OwnerTheme.colors.primary,
-    flexShrink: 0,
   },
   itemTitle: {
     flex: 1,
     fontSize: 14,
     fontWeight: '600',
     color: OwnerTheme.colors.textPrimary,
-    lineHeight: 19,
   },
   itemTitleUnread: {
     fontWeight: '700',
@@ -543,14 +651,14 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: OwnerTheme.colors.textMuted,
     marginTop: 2,
-    flexShrink: 0,
   },
   itemSubtitle: {
-    fontSize: 13,
+    fontSize: 12,
+    lineHeight: 17,
     color: OwnerTheme.colors.textSecondary,
-    lineHeight: 18,
   },
   badgeRow: {
-    marginTop: 4,
+    flexDirection: 'row',
+    marginTop: 2,
   },
 });

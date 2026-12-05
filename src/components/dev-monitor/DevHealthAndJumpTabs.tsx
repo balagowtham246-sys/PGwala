@@ -1,92 +1,12 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Href, router } from 'expo-router';
-import {
-  Activity,
-  Database,
-  ExternalLink,
-  RefreshCw,
-} from 'lucide-react-native';
+import { Activity, Database, RefreshCw } from 'lucide-react-native';
 
 import { OwnerTheme } from '@/constants/theme';
 import { OfflineQueueItem } from '@/lib/offline-queue';
 import { PerfSnapshot } from '@/lib/perf-monitor';
 
-const QUICK_JUMP_GROUPS: {
-  title: string;
-  routes: { label: string; path: Href; subtitle: string }[];
-}[] = [
-  {
-    title: 'Admin & Onboarding',
-    routes: [
-      {
-        label: 'Create PG Owner',
-        path: '/admin-owners',
-        subtitle: 'Provision new PG owner login & first PG',
-      },
-    ],
-  },
-  {
-    title: 'Owner Screens',
-    routes: [
-      {
-        label: 'Owner Home',
-        path: '/owner-tabs',
-        subtitle: 'Hero dashboard & ops',
-      },
-      {
-        label: 'Billing',
-        path: '/billing-management',
-        subtitle: 'Rent, EB & receipts',
-      },
-      {
-        label: 'Gate Attendance',
-        path: '/resident-in-out',
-        subtitle: 'Inside/Outside & Late',
-      },
-      {
-        label: 'Food Menu',
-        path: '/food-menu',
-        subtitle: 'Daily meals & editor',
-      },
-      {
-        label: 'Maintenance',
-        path: '/owner-complaints',
-        subtitle: 'Issues & log sheet',
-      },
-      {
-        label: 'Residents Directory',
-        path: '/residents-directory',
-        subtitle: 'All rooms & dues',
-      },
-      {
-        label: 'Owner Settings',
-        path: '/owner-settings',
-        subtitle: 'Properties & wardens',
-      },
-    ],
-  },
-  {
-    title: 'Shared & Utility',
-    routes: [
-      {
-        label: 'Announcements',
-        path: '/owner-announcements',
-        subtitle: 'Push & WhatsApp notices',
-      },
-      {
-        label: 'Notifications Center',
-        path: '/notification-center',
-        subtitle: 'All alerts feed',
-      },
-      {
-        label: 'Add Resident',
-        path: '/add-resident',
-        subtitle: 'Onboarding form',
-      },
-    ],
-  },
-];
+export { DevJumpTab, QUICK_JUMP_ROUTES } from './DevJumpTab';
 
 export interface DevHealthTabProps {
   queryStats: { total: number; stale: number; errored: number };
@@ -201,56 +121,10 @@ export function DevHealthTab({
   );
 }
 
-export function DevJumpTab() {
-  return (
-    <ScrollView
-      showsVerticalScrollIndicator={false}
-      contentContainerStyle={styles.jumpScrollContent}>
-      {QUICK_JUMP_GROUPS.map((group) => (
-        <View key={group.title} style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>{group.title}</Text>
-          <View style={styles.jumpList}>
-            {group.routes.map((route) => (
-              <Pressable
-                key={String(route.path)}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.jumpRow,
-                  pressed && styles.pressedOpacity,
-                ]}
-                onPress={() => router.push(route.path)}>
-                <View style={styles.flexOne}>
-                  <Text style={styles.jumpTitle}>{route.label}</Text>
-                  <Text style={styles.jumpSub}>{route.subtitle}</Text>
-                </View>
-                <ExternalLink size={15} color="#64748B" />
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      ))}
-    </ScrollView>
-  );
-}
-
 const styles = StyleSheet.create({
-  flexOne: {
-    flex: 1,
-  },
   healthScrollContent: {
     paddingBottom: 36,
     gap: 12,
-  },
-  jumpScrollContent: {
-    paddingBottom: 36,
-    gap: 14,
-  },
-  jumpList: {
-    gap: 8,
-    marginTop: 8,
-  },
-  pressedOpacity: {
-    opacity: 0.7,
   },
   healthGrid: {
     flexDirection: 'row',
@@ -363,25 +237,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#FFFFFF',
-  },
-  jumpRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  jumpTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#0F172A',
-  },
-  jumpSub: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 1,
   },
 });

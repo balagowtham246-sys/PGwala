@@ -235,14 +235,18 @@ async function fetchTodayMealTimesSafe(
 
 export async function fetchStudentDashboard(
   userId: string,
-  options?: { dateIso?: string }
+  options?: { dateIso?: string; residentId?: string }
 ): Promise<ServiceResult<StudentDashboardData>> {
   const todayIso = options?.dateIso ?? toLocalIsoDate();
-  const traceLabel = studentDashboardCacheKey(userId);
+  const previewResidentId = options?.residentId?.trim() || null;
+  const cacheIdentity = previewResidentId
+    ? `preview:${previewResidentId}`
+    : userId;
+  const traceLabel = studentDashboardCacheKey(cacheIdentity);
   startTrace(traceLabel);
 
   try {
-    const { data: resData, error: resError } = await supabase
+    const resQuery = supabase
       .from('residents')
       .select(`
         id,
@@ -258,9 +262,12 @@ export async function fetchStudentDashboard(
           address
         )
       `)
-      .eq('profile_id', userId)
-      .eq('is_active', true)
-      .maybeSingle();
+      .eq('is_active', true);
+
+    const { data: resData, error: resError } = await (previewResidentId
+      ? resQuery.eq('id', previewResidentId)
+      : resQuery.eq('profile_id', userId)
+    ).maybeSingle();
     recordRoundTrip(traceLabel, 1);
 
     if (resError) throw resError;
@@ -315,11 +322,13 @@ export async function fetchStudentDashboard(
       propertyMeta,
       todayMealTimes,
     ] = await Promise.all([
-      supabase.rpc('get_student_dashboard_summary', {
-        p_property_id: residentInfo.property_id,
-        p_resident_id: residentInfo.id,
-        p_date: todayIso,
-      }),
+      previewResidentId
+        ? Promise.resolve({ data: null, error: { message: 'preview-skip' } })
+        : supabase.rpc('get_student_dashboard_summary', {
+            p_property_id: residentInfo.property_id,
+            p_resident_id: residentInfo.id,
+            p_date: todayIso,
+          }),
       supabase
         .from('charges')
         .select('id, category, amount_paise')
@@ -524,7 +533,7 @@ export async function fetchStudentDashboard(
       hasUnreadChat,
     };
 
-    await setCached(studentDashboardCacheKey(userId), dashboardData);
+    await setCached(studentDashboardCacheKey(cacheIdentity), dashboardData);
     return ok(dashboardData);
   } catch (err: unknown) {
     return fail(err, 'Failed to load resident data.');

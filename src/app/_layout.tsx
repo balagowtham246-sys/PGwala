@@ -10,9 +10,11 @@ import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AppErrorBoundary } from '@/components/app-error-boundary';
+import { DevPreviewBanner } from '@/components/ui/dev-preview-banner';
 import { LiveSyncBanner } from '@/components/ui/live-sync-banner';
 import { UpdateGuard } from '@/components/update-guard';
 import { AuthProvider, useAuth } from '@/context/auth-context';
+import { DevPreviewProvider, useDevPreview } from '@/context/dev-preview-context';
 import { PropertyProvider } from '@/context/property-context';
 import { ResidentProvider } from '@/context/resident-context';
 import { ToastProvider } from '@/context/toast-context';
@@ -49,6 +51,7 @@ SplashScreen.preventAutoHideAsync();
 
 function RootNavigationLayout() {
   const { session, profile, isLoading } = useAuth();
+  const { devPreviewActive } = useDevPreview();
   useGlobalRealtimeSync();
   useAnalyticsLifecycle();
   const segments = useSegments();
@@ -118,12 +121,13 @@ function RootNavigationLayout() {
       role: profile?.role,
       currentSegment,
       userEmail: session?.user?.email,
+      devPreviewActive,
     });
 
     if (redirectTarget) {
       router.replace(redirectTarget as any);
     }
-  }, [session, profile, isLoading, segments]);
+  }, [session, profile, isLoading, segments, devPreviewActive]);
 
   if (isLoading) {
     return (
@@ -135,6 +139,7 @@ function RootNavigationLayout() {
 
   return (
     <View style={{ flex: 1 }}>
+      <DevPreviewBanner />
       <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="login" />
       <Stack.Screen name="(tabs)" />
@@ -201,13 +206,15 @@ function RootLayout() {
         <AppErrorBoundary>
           <AuthProvider>
             <PropertyProvider>
-              <ResidentProvider>
-                <ToastProvider>
-                  <AnimatedSplashOverlay />
-                  <UpdateGuard />
-                  <RootNavigationLayout />
-                </ToastProvider>
-              </ResidentProvider>
+              <ToastProvider>
+                <DevPreviewProvider>
+                  <ResidentProvider>
+                    <AnimatedSplashOverlay />
+                    <UpdateGuard />
+                    <RootNavigationLayout />
+                  </ResidentProvider>
+                </DevPreviewProvider>
+              </ToastProvider>
             </PropertyProvider>
           </AuthProvider>
         </AppErrorBoundary>

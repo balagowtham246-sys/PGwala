@@ -18,6 +18,7 @@ import { Building2, CheckCircle2, Eye, EyeOff, QrCode } from 'lucide-react-nativ
 import { DarkSlateHeroCard } from '@/components/ui/dark-slate-hero-card';
 import { OwnerHeader } from '@/components/ui/owner';
 import { OwnerTheme } from '@/constants/theme';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useToast } from '@/context/toast-context';
 import {
   isValidInviteCodeFormat,
@@ -37,6 +38,7 @@ import {
 
 export default function JoinPgScreen() {
   const { showToast } = useToast();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const params = useLocalSearchParams<{ code?: string | string[] }>();
   const rawDeepLinkCode = Array.isArray(params.code) ? params.code[0] : params.code;
 
@@ -94,6 +96,7 @@ export default function JoinPgScreen() {
   }, [rawDeepLinkCode, handleLookup]);
 
   const handleSubmit = async () => {
+    if (guardReadOnly('submitting a join request')) return;
     if (!verifiedProperty || submitting) return;
     setFormError(null);
 

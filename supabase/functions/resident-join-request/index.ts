@@ -221,11 +221,11 @@ serve(async (req) => {
           error: 'Please enter a valid 6-character PG invite code.',
         });
       }
-      if (!fullName || fullName.length < 2) {
+      if (!fullName || fullName.length < 2 || fullName.length > 100) {
         return jsonResponse(400, {
           success: false,
           code: 'VALIDATION_ERROR',
-          error: 'Please enter your full name.',
+          error: 'Please enter a valid full name (2-100 characters).',
         });
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -235,11 +235,11 @@ serve(async (req) => {
           error: 'Please enter a valid email address.',
         });
       }
-      if (password.length < 6) {
+      if (password.length < 6 || password.length > 128) {
         return jsonResponse(400, {
           success: false,
           code: 'VALIDATION_ERROR',
-          error: 'Password must be at least 6 characters long.',
+          error: 'Password must be between 6 and 128 characters.',
         });
       }
       const normPhone = normalizePhoneLast10(phoneNumber);
@@ -250,6 +250,7 @@ serve(async (req) => {
           error: 'Please enter a valid 10-digit mobile number.',
         });
       }
+      const boundedEmergencyContact = emergencyContact ? emergencyContact.slice(0, 120) : null;
 
       const { data: prop } = await adminClient
         .from('properties')
@@ -293,6 +294,24 @@ serve(async (req) => {
           success: false,
           code: 'QUEUE_FULL',
           error: 'This PG has too many pending requests. Please ask the PG owner to review them.',
+        });
+      }
+
+      // Block duplicate pending requests with the same email or phone before creating an auth user
+      const { data: existingPending } = await adminClient
+        .from('resident_join_requests')
+        .select('id')
+        .eq('property_id', prop.id)
+        .eq('status', 'pending')
+        .or(`email.ilike.${email},phone_number.eq.${normPhone}`)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingPending) {
+        return jsonResponse(409, {
+          success: false,
+          code: 'DUPLICATE_PENDING_REQUEST',
+          error: 'A join request with this email or mobile number is already pending owner approval.',
         });
       }
 
@@ -364,7 +383,7 @@ serve(async (req) => {
           email,
           phone_number: normPhone,
           gender,
-          emergency_contact: emergencyContact,
+          emergency_contact: boundedEmergencyContact,
           room_hint: roomHint,
           status: 'pending',
         })
@@ -446,7 +465,7 @@ serve(async (req) => {
           .select('id, full_name')
           .eq('property_id', joinReq.property_id)
           .eq('room_number', roomNumber)
-          .eq('bed_label', bedLabel)
+          .ilike('bed_label', bedLabel)
           .eq('is_active', true)
           .maybeSingle();
 
@@ -457,6 +476,27 @@ serve(async (req) => {
             error: `${bedLabel} in Room ${roomNumber} is already occupied by ${takenBed.full_name}. Pick another bed.`,
           });
         }
+      }
+
+      // Atomically claim the pending request BEFORE creating resident to prevent double-tap duplicate approvals
+      const { data: claimedReq, error: claimErr } = await adminClient
+        .from('resident_join_requests')
+        .update({
+          status: 'approved',
+          reviewed_by: authCheck.userId,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq('id', requestId)
+        .eq('status', 'pending')
+        .select('id')
+        .maybeSingle();
+
+      if (claimErr || !claimedReq) {
+        return jsonResponse(409, {
+          success: false,
+          code: 'ALREADY_REVIEWED',
+          error: 'This join request has already been processed.',
+        });
       }
 
       // Link resident atomically using existing RPC
@@ -473,6 +513,16 @@ serve(async (req) => {
       );
 
       if (rpcErr || !rpcRes?.success || !rpcRes?.resident_id) {
+        // Restore pending status so owner can retry after fixing room/conflict
+        await adminClient
+          .from('resident_join_requests')
+          .update({
+            status: 'pending',
+            reviewed_by: null,
+            reviewed_at: null,
+          })
+          .eq('id', requestId);
+
         return jsonResponse(400, {
           success: false,
           code: 'APPROVE_FAILED',
@@ -491,15 +541,6 @@ serve(async (req) => {
       if (joinReq.emergency_contact) patch.emergency_contact = joinReq.emergency_contact;
 
       await adminClient.from('residents').update(patch).eq('id', rpcRes.resident_id);
-
-      await adminClient
-        .from('resident_join_requests')
-        .update({
-          status: 'approved',
-          reviewed_by: authCheck.userId,
-          reviewed_at: new Date().toISOString(),
-        })
-        .eq('id', requestId);
 
       return jsonResponse(200, {
         success: true,
@@ -527,7 +568,7 @@ serve(async (req) => {
 
       const { data: joinReq } = await adminClient
         .from('resident_join_requests')
-        .select('*')
+        .select('id, property_id, status')
         .eq('id', requestId)
         .maybeSingle();
 
@@ -542,7 +583,15 @@ serve(async (req) => {
       const authCheck = await verifyOwnerCaller(req, adminClient, joinReq.property_id);
       if (authCheck instanceof Response) return authCheck;
 
-      await adminClient
+      if (joinReq.status !== 'pending') {
+        return jsonResponse(409, {
+          success: false,
+          code: 'ALREADY_REVIEWED',
+          error: `This request was already ${joinReq.status}.`,
+        });
+      }
+
+      const { data: rejectedReq, error: rejErr } = await adminClient
         .from('resident_join_requests')
         .update({
           status: 'rejected',
@@ -550,7 +599,18 @@ serve(async (req) => {
           reviewed_by: authCheck.userId,
           reviewed_at: new Date().toISOString(),
         })
-        .eq('id', requestId);
+        .eq('id', requestId)
+        .eq('status', 'pending')
+        .select('id')
+        .maybeSingle();
+
+      if (rejErr || !rejectedReq) {
+        return jsonResponse(409, {
+          success: false,
+          code: 'ALREADY_REVIEWED',
+          error: 'This join request has already been processed.',
+        });
+      }
 
       return jsonResponse(200, { success: true });
     }

@@ -44,6 +44,16 @@ type QueueListener = (pendingCount: number) => void;
 const queueListeners = new Set<QueueListener>();
 
 let flushInFlight: Promise<FlushQueueSummary> | null = null;
+let storageOpTail: Promise<void> = Promise.resolve();
+
+function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = storageOpTail.then(fn, fn);
+  storageOpTail = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
 
 export function isApprovedOfflineOperation(op: string): op is ApprovedOfflineOperation {
   return (APPROVED_OFFLINE_OPERATIONS as readonly string[]).includes(op);
@@ -110,27 +120,29 @@ export async function enqueueOfflineMutation<TPayload extends Record<string, unk
     throw new Error('idempotencyKey is required for offline mutations.');
   }
 
-  const queue = await readQueue();
-  const existing = queue.find(
-    (item) => item.operation === operation && item.idempotencyKey === cleanKey
-  );
-  if (existing) {
-    return existing as OfflineQueueItem<TPayload>;
-  }
+  return withStorageLock(async () => {
+    const queue = await readQueue();
+    const existing = queue.find(
+      (item) => item.operation === operation && item.idempotencyKey === cleanKey
+    );
+    if (existing) {
+      return existing as OfflineQueueItem<TPayload>;
+    }
 
-  const item: OfflineQueueItem<TPayload> = {
-    id: `${operation}:${cleanKey}`,
-    operation,
-    payload,
-    idempotencyKey: cleanKey,
-    attempts: 0,
-    maxAttempts: Math.max(1, maxAttempts),
-    createdAt: Date.now(),
-  };
+    const item: OfflineQueueItem<TPayload> = {
+      id: `${operation}:${cleanKey}`,
+      operation,
+      payload,
+      idempotencyKey: cleanKey,
+      attempts: 0,
+      maxAttempts: Math.max(1, maxAttempts),
+      createdAt: Date.now(),
+    };
 
-  queue.push(item as OfflineQueueItem);
-  await writeQueue(queue);
-  return item;
+    queue.push(item as OfflineQueueItem);
+    await writeQueue(queue);
+    return item;
+  });
 }
 
 export async function flushOfflineQueue(
@@ -141,8 +153,8 @@ export async function flushOfflineQueue(
   }
 
   flushInFlight = (async () => {
-    const queue = await readQueue();
-    if (queue.length === 0) {
+    const snapshot = await withStorageLock(() => readQueue());
+    if (snapshot.length === 0) {
       return {
         succeeded: 0,
         failedPermanent: 0,
@@ -153,12 +165,14 @@ export async function flushOfflineQueue(
 
     let succeeded = 0;
     let failedPermanent = 0;
-    const nextQueue: OfflineQueueItem[] = [];
+    const processedIds = new Set<string>();
+    const retryMap = new Map<string, OfflineQueueItem>();
 
-    for (const item of queue) {
+    for (const item of snapshot) {
+      processedIds.add(item.id);
       const executor = executors[item.operation];
       if (!executor) {
-        nextQueue.push(item);
+        retryMap.set(item.id, item);
         continue;
       }
 
@@ -172,7 +186,7 @@ export async function flushOfflineQueue(
           isLikelyNetworkError(err) && nextAttempts < item.maxAttempts;
 
         if (canRetry) {
-          nextQueue.push({
+          retryMap.set(item.id, {
             ...item,
             attempts: nextAttempts,
             lastError: normalized.message,
@@ -183,12 +197,24 @@ export async function flushOfflineQueue(
       }
     }
 
-    await writeQueue(nextQueue);
+    // Re-read storage under lock so items enqueued concurrently while flush was in-flight are preserved
+    const mergedQueue = await withStorageLock(async () => {
+      const latest = await readQueue();
+      const retainedFromSnapshot = Array.from(retryMap.values());
+      const retainedIds = new Set(retainedFromSnapshot.map((item) => item.id));
+      const addedDuringFlush = latest.filter(
+        (item) => !processedIds.has(item.id) && !retainedIds.has(item.id)
+      );
+      const merged = [...retainedFromSnapshot, ...addedDuringFlush];
+      await writeQueue(merged);
+      return merged;
+    });
+
     return {
       succeeded,
       failedPermanent,
-      retainedForRetry: nextQueue.length,
-      remainingCount: nextQueue.length,
+      retainedForRetry: retryMap.size,
+      remainingCount: mergedQueue.length,
     };
   })();
 
@@ -200,6 +226,5 @@ export async function flushOfflineQueue(
 }
 
 export async function clearOfflineQueue(): Promise<void> {
-  await writeQueue([]);
+  await withStorageLock(() => writeQueue([]));
 }
-

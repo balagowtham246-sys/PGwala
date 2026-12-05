@@ -297,7 +297,7 @@ serve(async (req) => {
               body: pushBody,
               sound: 'default',
               priority: 'high',
-              channelId: 'resident-alerts',
+              channelId: 'pg-notices',
               data: {
                 type: 'announcement',
                 property_id: property.id,

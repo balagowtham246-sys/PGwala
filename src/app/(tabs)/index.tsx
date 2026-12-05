@@ -12,7 +12,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  AppState,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -43,7 +42,6 @@ import { usePropertyRoomsQuery } from '@/hooks/use-bed-reservations';
 import { invalidatePrefix } from '@/lib/query-cache';
 import { extractErrorMessage } from '@/lib/error-utils';
 import { queryKeys } from '@/lib/query-keys';
-import { supabase } from '@/lib/supabase';
 import { toSentenceCaseStatus } from '@/lib/ux-utils';
 import {
   createEmptyOwnerMenus,
@@ -191,90 +189,6 @@ export default function OwnerDashboard() {
       router.push('/food-menu');
     }
   };
-
-  const [isScreenFocused, setIsScreenFocused] = useState(true);
-  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
-
-  useFocusEffect(
-    useCallback(() => {
-      setIsScreenFocused(true);
-      return () => setIsScreenFocused(false);
-    }, [])
-  );
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (nextState) => {
-      setIsAppActive(nextState === 'active');
-    });
-    return () => sub.remove();
-  }, []);
-
-  // Realtime listener for gate movements & complaints (300ms debounced, active/focused only)
-  useEffect(() => {
-    if (!userId || profileRole !== 'owner' || !selectedPropertyId || !isScreenFocused || !isAppActive) {
-      return;
-    }
-
-    let active = true;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleRealtimeRefresh = () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        debounceTimer = null;
-        if (!active) return;
-        const todayIso = toLocalIsoDate();
-        void (async () => {
-          await invalidatePrefix('inbox:');
-          if (!active) return;
-          await Promise.all([
-            qc.invalidateQueries({
-              queryKey: queryKeys.dashboard.owner(selectedPropertyId, todayIso),
-            }),
-            qc.invalidateQueries({
-              queryKey: queryKeys.dashboard.ownerInbox(userId, selectedPropertyId),
-            }),
-          ]);
-        })();
-      }, 300);
-    };
-
-    const channel = supabase
-      .channel(`owner_home_alerts_${selectedPropertyId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'movement_logs',
-          filter: `property_id=eq.${selectedPropertyId}`,
-        },
-        scheduleRealtimeRefresh
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'complaints',
-          filter: `property_id=eq.${selectedPropertyId}`,
-        },
-        scheduleRealtimeRefresh
-      )
-      .subscribe();
-
-    return () => {
-      active = false;
-      if (debounceTimer) clearTimeout(debounceTimer);
-      void supabase.removeChannel(channel);
-    };
-  }, [
-    userId,
-    profileRole,
-    selectedPropertyId,
-    isScreenFocused,
-    isAppActive,
-    qc,
-  ]);
 
   const pendingJoinQuery = useQuery({
     queryKey: ['join-requests-pending-count', selectedPropertyId ?? ''],

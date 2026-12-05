@@ -145,7 +145,7 @@ export async function invalidateDomainCaches(
     case 'complaints':
       await Promise.all([
         invalidatePrefix('dashboard:'),
-        invalidatePrefix('notification-center:'),
+        invalidatePrefix('inbox:'),
       ]);
       void qc.invalidateQueries({ queryKey: queryKeys.complaints.all });
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });
@@ -155,7 +155,7 @@ export async function invalidateDomainCaches(
       await Promise.all([
         invalidatePrefix('dashboard:'),
         invalidatePrefix('residents:'),
-        invalidatePrefix('notification-center:'),
+        invalidatePrefix('inbox:'),
       ]);
       void qc.invalidateQueries({ queryKey: queryKeys.movement.all });
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });

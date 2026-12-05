@@ -222,14 +222,22 @@ export function useOwnerSetWmOutOfOrderMutation() {
   });
 }
 
-export function useStudentDashboardQuery(userId: string | undefined) {
+export function useStudentDashboardQuery(
+  userId: string | undefined,
+  previewResidentId?: string | null
+) {
   const todayIso = toLocalIsoDate();
+  const cacheIdentity = previewResidentId
+    ? `preview:${previewResidentId}`
+    : (userId ?? '');
 
   return useQuery<StudentDashboardData, Error>({
-    queryKey: queryKeys.dashboard.student(userId ?? '', todayIso),
-    enabled: Boolean(userId),
+    queryKey: queryKeys.dashboard.student(cacheIdentity, todayIso),
+    enabled: Boolean(userId || previewResidentId),
     queryFn: async () => {
-      const result = await fetchStudentDashboard(userId!);
+      const result = await fetchStudentDashboard(userId ?? '', {
+        residentId: previewResidentId ?? undefined,
+      });
       if (!result.ok) {
         throw new Error(result.error.message);
       }
@@ -264,37 +272,50 @@ export interface WardenDashboardData {
   recent: FoodAlertRecord[];
 }
 
-export function useWardenDashboardQuery(userId: string | undefined) {
+export function useWardenDashboardQuery(
+  userId: string | undefined,
+  previewProperty?: { id: string; name: string } | null
+) {
+  const previewPropertyId = previewProperty?.id ?? null;
+
   return useQuery<WardenDashboardData, Error>({
-    queryKey: queryKeys.dashboard.warden(userId ?? ''),
-    enabled: Boolean(userId),
+    queryKey: queryKeys.dashboard.warden(userId ?? '', previewPropertyId),
+    enabled: Boolean(userId || previewPropertyId),
     queryFn: async () => {
-      const { data: assignment, error: assignmentError } = await supabase
-        .from('property_wardens')
-        .select('property_id, properties(name)')
-        .eq('warden_profile_id', userId!)
-        .eq('is_active', true)
-        .maybeSingle();
-      if (assignmentError) throw assignmentError;
+      let propertyId: string;
+      let propertyName: string;
 
-      if (!assignment) {
-        return {
-          property: null,
-          audienceList: [],
-          recent: [],
+      if (previewProperty) {
+        propertyId = previewProperty.id;
+        propertyName = previewProperty.name || 'Selected PG';
+      } else {
+        const { data: assignment, error: assignmentError } = await supabase
+          .from('property_wardens')
+          .select('property_id, properties(name)')
+          .eq('warden_profile_id', userId!)
+          .eq('is_active', true)
+          .maybeSingle();
+        if (assignmentError) throw assignmentError;
+
+        if (!assignment) {
+          return {
+            property: null,
+            audienceList: [],
+            recent: [],
+          };
+        }
+
+        const typedAssignment = assignment as {
+          property_id: string;
+          properties: { name?: string } | { name?: string }[] | null;
         };
+        const propertyRel = typedAssignment.properties;
+        propertyName =
+          (Array.isArray(propertyRel)
+            ? propertyRel[0]?.name
+            : propertyRel?.name) ?? 'Your PG';
+        propertyId = typedAssignment.property_id;
       }
-
-      const typedAssignment = assignment as {
-        property_id: string;
-        properties: { name?: string } | { name?: string }[] | null;
-      };
-      const propertyRel = typedAssignment.properties;
-      const propertyName =
-        (Array.isArray(propertyRel)
-          ? propertyRel[0]?.name
-          : propertyRel?.name) ?? 'Your PG';
-      const propertyId = typedAssignment.property_id;
 
       const [audienceRes, recentRes] = await Promise.all([
         supabase.rpc('get_alert_audience', { p_property_id: propertyId }),

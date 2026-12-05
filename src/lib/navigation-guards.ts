@@ -54,12 +54,49 @@ export const SHARED_AUTH_ROUTES = ['receipt-detail'] as const;
 
 export const DEV_ROUTES = ['admin-owners', 'dev-monitor'] as const;
 
+export const DEV_PREVIEW_EXTRA_ROUTES = ['join-pg'] as const;
+
+export const DEV_PREVIEW_ROUTES = [
+  ...STUDENT_ROUTES,
+  ...WARDEN_ROUTES,
+  ...DEV_PREVIEW_EXTRA_ROUTES,
+] as const;
+
+export function isStudentPreviewRouteSegment(
+  segment: string | undefined
+): boolean {
+  if (!segment) return false;
+  return (
+    (STUDENT_ROUTES as readonly string[]).includes(segment) ||
+    (DEV_PREVIEW_EXTRA_ROUTES as readonly string[]).includes(segment)
+  );
+}
+
+export function isWardenPreviewRouteSegment(
+  segment: string | undefined
+): boolean {
+  if (!segment) return false;
+  return segment === 'warden-dashboard' || segment === 'warden-settings';
+}
+
+export function isDevPreviewRouteSegment(
+  segment: string | undefined
+): boolean {
+  if (!segment) return false;
+  return (DEV_PREVIEW_ROUTES as readonly string[]).includes(segment);
+}
+
 export interface NavigationGuardState {
   hasSession: boolean;
   role: 'owner' | 'student' | 'warden' | null | undefined;
   currentSegment: string | undefined;
   userEmail?: string | null;
   isDevBuild?: boolean;
+  /**
+   * True only when an allowlisted developer owner explicitly activates
+   * cross-role read-only preview from Developer Monitor.
+   */
+  devPreviewActive?: boolean;
 }
 
 /**
@@ -67,7 +104,14 @@ export interface NavigationGuardState {
  * Returns the path to redirect to, or null if caller is permitted on current segment.
  */
 export function evaluateNavigationRedirect(state: NavigationGuardState): string | null {
-  const { hasSession, role, currentSegment, userEmail, isDevBuild } = state;
+  const {
+    hasSession,
+    role,
+    currentSegment,
+    userEmail,
+    isDevBuild,
+    devPreviewActive = false,
+  } = state;
   const inAuthGroup = currentSegment === 'login' || currentSegment === 'join-pg';
 
   // 1. Unauthenticated / missing profile
@@ -75,8 +119,15 @@ export function evaluateNavigationRedirect(state: NavigationGuardState): string 
     return inAuthGroup ? null : '/login';
   }
 
-  // 2. Owner Persona: strict allowlist (+ developer routes if email allowlisted)
+  // 2. Owner Persona: strict allowlist (+ developer routes & explicit read-only preview if allowlisted)
   if (role === 'owner') {
+    if (
+      devPreviewActive &&
+      isDevPreviewRouteSegment(currentSegment) &&
+      isDeveloperAccessAllowed(userEmail, { isDevBuild })
+    ) {
+      return null;
+    }
     if (!currentSegment || inAuthGroup || currentSegment === '(tabs)') {
       return '/owner-tabs';
     }

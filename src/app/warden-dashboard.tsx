@@ -30,6 +30,10 @@ import { OwnerHeader } from '@/components/ui/owner';
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import {
+  useDevPreview,
+  useDevPreviewReadOnlyGuard,
+} from '@/context/dev-preview-context';
+import {
   useSendWardenFoodAlertMutation,
   useWardenDashboardQuery,
 } from '@/hooks/use-dashboards';
@@ -92,6 +96,9 @@ const MEAL_BUTTONS: {
 
 export default function WardenDashboardScreen() {
   const { profile, user } = useAuth();
+  const { isReadOnlyPreview, previewPropertyId, previewPropertyName } =
+    useDevPreview();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const userId = user?.id;
   const colors = OwnerTheme.colors;
 
@@ -107,7 +114,15 @@ export default function WardenDashboardScreen() {
   const sendingRef = useRef(false);
   const activeSlot = useMemo(() => currentMealSlot(), []);
 
-  const wardenQuery = useWardenDashboardQuery(userId);
+  const previewProperty = useMemo(
+    () =>
+      isReadOnlyPreview && previewPropertyId
+        ? { id: previewPropertyId, name: previewPropertyName || 'Selected PG' }
+        : null,
+    [isReadOnlyPreview, previewPropertyId, previewPropertyName]
+  );
+
+  const wardenQuery = useWardenDashboardQuery(userId, previewProperty);
   const sendAlertMutation = useSendWardenFoodAlertMutation();
 
   const property = wardenQuery.data?.property ?? null;
@@ -132,6 +147,7 @@ export default function WardenDashboardScreen() {
 
   const triggerFoodAlert = useCallback(
     async (mealType: FoodMealType, alertStatus: FoodAlertStatus) => {
+      if (guardReadOnly('sending food alerts')) return;
       if (sendingRef.current || sendAlertMutation.isPending || !property) {
         return;
       }
@@ -171,10 +187,11 @@ export default function WardenDashboardScreen() {
         setSendingMeal(null);
       }
     },
-    [audienceList.length, property, sendAlertMutation, userId]
+    [audienceList.length, guardReadOnly, property, sendAlertMutation, userId]
   );
 
   const handleDelayedPress = useCallback(() => {
+    if (guardReadOnly('sending food delay alerts')) return;
     const slotLabel = MEAL_SLOT_LABEL[activeSlot];
     Alert.alert(
       `${slotLabel} Delayed?`,
@@ -187,7 +204,7 @@ export default function WardenDashboardScreen() {
         },
       ]
     );
-  }, [activeSlot, audienceList.length, triggerFoodAlert]);
+  }, [activeSlot, audienceList.length, guardReadOnly, triggerFoodAlert]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);

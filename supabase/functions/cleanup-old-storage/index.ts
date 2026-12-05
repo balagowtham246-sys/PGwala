@@ -32,6 +32,18 @@ function extractRelativeStoragePath(raw: string, bucket: string): string | null 
   return after ? decodeURIComponent(after) : null;
 }
 
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i += 1) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
 serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -43,7 +55,7 @@ serve(async (req: Request) => {
   try {
     const expectedSecret = Deno.env.get('CLEANUP_CRON_SECRET') ?? '';
     const providedSecret = req.headers.get('x-cleanup-secret') ?? '';
-    if (!expectedSecret || providedSecret !== expectedSecret) {
+    if (!expectedSecret || !timingSafeEqualStr(providedSecret, expectedSecret)) {
       return jsonResponse(401, { success: false, error: 'Unauthorized cleanup trigger.' });
     }
 
@@ -62,9 +74,15 @@ serve(async (req: Request) => {
     let batchLimit = 100;
     try {
       const body = await req.json();
-      if (typeof body?.proof_retention_days === 'number') proofDays = body.proof_retention_days;
-      if (typeof body?.complaint_retention_days === 'number') complaintDays = body.complaint_retention_days;
-      if (typeof body?.batch_limit === 'number') batchLimit = body.batch_limit;
+      if (typeof body?.proof_retention_days === 'number' && Number.isFinite(body.proof_retention_days)) {
+        proofDays = Math.max(7, Math.min(3650, Math.round(body.proof_retention_days)));
+      }
+      if (typeof body?.complaint_retention_days === 'number' && Number.isFinite(body.complaint_retention_days)) {
+        complaintDays = Math.max(7, Math.min(3650, Math.round(body.complaint_retention_days)));
+      }
+      if (typeof body?.batch_limit === 'number' && Number.isFinite(body.batch_limit)) {
+        batchLimit = Math.max(1, Math.min(500, Math.round(body.batch_limit)));
+      }
     } catch {
       // Empty body uses default 90d / 60d retention windows
     }

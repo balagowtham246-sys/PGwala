@@ -13,6 +13,7 @@ import {
 
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreview } from '@/context/dev-preview-context';
 import { useResidentTabs } from '@/context/resident-tabs-context';
 import { triggerSelectionHaptic } from '@/lib/haptics';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
@@ -79,10 +80,17 @@ export function RoleBottomNav({
   onSelectTab,
 }: BottomNavProps) {
   const { profile } = useAuth();
+  const { isReadOnlyPreview, previewPersona } = useDevPreview();
   const { isInsidePager } = useResidentTabs();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
-  const effectiveRole = roleOverride ?? (profile?.role === 'owner' ? 'owner' : 'student');
+  const effectiveRole =
+    roleOverride ??
+    (isReadOnlyPreview && previewPersona === 'resident'
+      ? 'student'
+      : profile?.role === 'owner'
+        ? 'owner'
+        : 'student');
 
   // Inside the swipeable resident-tabs pager, only the shell renders the pinned bottom bar.
   if (isInsidePager && !isPagerShell) {

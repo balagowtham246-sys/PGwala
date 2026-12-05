@@ -5,6 +5,7 @@ import { clearQueryCache } from '@/lib/query-cache';
 import { supabase } from '@/lib/supabase';
 import {
   checkoutResident,
+  fetchResidentProfile,
   fetchRoomsWithOccupancy,
   updateResidentWithLock,
 } from '../residents.service';
@@ -601,6 +602,158 @@ describe('residents.service', () => {
         p_property_id: 'prop-1',
         p_resident_id: 'res-wm',
       });
+    });
+
+    it('uses checkout_resident_atomic RPC when available for single-roundtrip atomic checkout', async () => {
+      (supabase.rpc as jest.Mock).mockResolvedValueOnce({
+        data: {
+          success: true,
+          final_bill_created: true,
+          released_machines_count: 1,
+        },
+        error: null,
+      });
+
+      const res = await checkoutResident({
+        residentId: 'res-atomic',
+        propertyId: 'prop-1',
+        leavingDateIso: '2026-12-15',
+        generateFinalBill: true,
+        finalBillPaise: 400000,
+      });
+
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.data).toEqual({
+          finalBillCreated: true,
+          releasedMachinesCount: 1,
+        });
+      }
+      expect(supabase.rpc).toHaveBeenCalledWith('checkout_resident_atomic', {
+        p_property_id: 'prop-1',
+        p_resident_id: 'res-atomic',
+        p_leaving_date: '2026-12-15',
+        p_generate_final_bill: true,
+        p_final_bill_paise: 400000,
+      });
+      expect(mockedFrom).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('fetchResidentProfile', () => {
+    it('subtracts active payment_allocations from pendingDuesPaise and preserves >7-day home leave status', async () => {
+      mockedFrom.mockImplementation((table: string) => {
+        if (table === 'residents') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: {
+                    id: 'res-profile-1',
+                    property_id: 'prop-1',
+                    profile_id: 'user-1',
+                    full_name: 'Kiran',
+                    room_number: '101',
+                    bed_label: 'Bed 1',
+                    phone_number: '9876543210',
+                    gender: 'male',
+                    joining_date: '2026-01-01',
+                    left_at: null,
+                    monthly_rent_paise: 800000,
+                    deposit_paise: 1000000,
+                    emergency_contact: null,
+                    notes: null,
+                    is_active: true,
+                    updated_at: '2026-12-01T00:00:00Z',
+                    created_at: '2026-01-01T00:00:00Z',
+                    meal_opt_in: true,
+                    property: { id: 'prop-1', name: 'Alpha PG', gender_type: 'boys' },
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'charges') {
+          return {
+            select: () => ({
+              eq: () => ({
+                order: () => ({
+                  limit: jest.fn().mockResolvedValue({
+                    data: [
+                      {
+                        id: 'chg-part',
+                        category: 'rent',
+                        amount_paise: 800000,
+                        status: 'outstanding',
+                        billing_period_start: '2026-12-01',
+                        due_date: '2026-12-05',
+                        payment_allocations: [
+                          { settled_amount_paise: 500000, status: 'active' },
+                          { settled_amount_paise: 100000, status: 'reversed' },
+                        ],
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'movement_logs') {
+          return {
+            select: () => ({
+              eq: () => ({
+                gte: () => ({
+                  order: () => ({
+                    limit: jest.fn().mockResolvedValue({ data: [], error: null }),
+                  }),
+                }),
+                order: () => ({
+                  limit: jest.fn().mockResolvedValue({
+                    data: [
+                      {
+                        id: 'log-old-leave',
+                        direction: 'OUT',
+                        event_time: '2026-11-20T08:00:00.000Z',
+                        purpose: 'Home Visit',
+                        expected_return_time: 'Returns 15 Dec',
+                        expected_return_date: '2026-12-15',
+                        food_required: false,
+                        note: null,
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'complaints') {
+          return {
+            select: () => ({
+              eq: () => ({
+                order: () => ({
+                  limit: jest.fn().mockResolvedValue({ data: [], error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      });
+
+      const res = await fetchResidentProfile('res-profile-1');
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.data.pendingDuesPaise).toBe(300000);
+        expect(res.data.gateStatus).toBe('OUT');
+        expect(res.data.dinnerRegisteredToday).toBe(false);
+        expect(res.data.dinnerStatusLabel).toContain('2026-12-15');
+      }
     });
   });
 

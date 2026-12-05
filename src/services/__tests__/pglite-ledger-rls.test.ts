@@ -74,6 +74,11 @@ interface PgliteSuiteResult {
       withdrawOwnProofSucceededAndOtherBlocked: boolean;
       ownerMovementInsertWithoutEventTimeSucceeded: boolean;
       ebReallocateAfterCancelSucceeded: boolean;
+      crossTenantReportTamperBlocked: boolean;
+      payCancelledBlocked: boolean;
+      reduceRentBelowPartialPaidBlocked: boolean;
+      scopedDirSummaryAccurate: boolean;
+      atomicCheckoutEnforced: boolean;
     };
   };
 }
@@ -184,6 +189,11 @@ describe('Postgres ledger & RLS scoping invariants (PGlite)', () => {
       withdrawOwnProofSucceededAndOtherBlocked: true,
       ownerMovementInsertWithoutEventTimeSucceeded: true,
       ebReallocateAfterCancelSucceeded: true,
+      crossTenantReportTamperBlocked: true,
+      payCancelledBlocked: true,
+      reduceRentBelowPartialPaidBlocked: true,
+      scopedDirSummaryAccurate: true,
+      atomicCheckoutEnforced: true,
     });
   });
 });

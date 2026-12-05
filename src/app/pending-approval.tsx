@@ -17,6 +17,10 @@ import { DarkSlateHeroCard } from '@/components/ui/dark-slate-hero-card';
 import { OwnerHeader } from '@/components/ui/owner';
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import {
+  useDevPreview,
+  useDevPreviewReadOnlyGuard,
+} from '@/context/dev-preview-context';
 import { useResident } from '@/context/resident-context';
 import { useToast } from '@/context/toast-context';
 import {
@@ -26,6 +30,8 @@ import {
 
 export default function PendingApprovalScreen() {
   const { user, signOut } = useAuth();
+  const { isReadOnlyPreview, previewPropertyName } = useDevPreview();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const { refreshResident } = useResident();
   const { showToast } = useToast();
 
@@ -35,6 +41,14 @@ export default function PendingApprovalScreen() {
 
   const checkStatus = useCallback(
     async (showFeedback = false) => {
+      if (isReadOnlyPreview) {
+        setLoading(false);
+        setChecking(false);
+        if (showFeedback) {
+          showToast('Preview mode — showing pending approval state.');
+        }
+        return;
+      }
       if (!user?.id) return;
       if (showFeedback) setChecking(true);
       try {
@@ -60,7 +74,7 @@ export default function PendingApprovalScreen() {
         setChecking(false);
       }
     },
-    [refreshResident, showToast, user?.id]
+    [isReadOnlyPreview, refreshResident, showToast, user?.id]
   );
 
   useEffect(() => {
@@ -71,6 +85,7 @@ export default function PendingApprovalScreen() {
   }, [checkStatus]);
 
   const handleSignOut = () => {
+    if (guardReadOnly('logging out')) return;
     Alert.alert('Log Out', 'Sign out of this account?', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -85,7 +100,10 @@ export default function PendingApprovalScreen() {
   };
 
   const isRejected = request?.status === 'rejected';
-  const pgName = request?.property?.name || 'Your PG';
+  const pgName =
+    request?.property?.name ||
+    (isReadOnlyPreview ? previewPropertyName : null) ||
+    'Your PG';
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>

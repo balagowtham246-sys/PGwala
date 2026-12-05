@@ -108,4 +108,16 @@ describe('realtime-sync', () => {
     expect(listener).toHaveBeenNthCalledWith(2, 'connected');
     unsub();
   });
+
+  test('invalidateDomainCaches invalidates inbox: SWR prefix for complaints and movement', async () => {
+    const spy = jest.spyOn(queryCache, 'invalidatePrefix').mockResolvedValue(undefined);
+    const qc = new QueryClient();
+    jest.spyOn(qc, 'invalidateQueries').mockResolvedValue(undefined);
+
+    await invalidateDomainCaches(qc, 'complaints');
+    await invalidateDomainCaches(qc, 'movement');
+
+    expect(spy).toHaveBeenCalledWith('inbox:');
+    expect(spy).not.toHaveBeenCalledWith('notification-center:');
+  });
 });

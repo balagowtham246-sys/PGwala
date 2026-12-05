@@ -30,6 +30,7 @@ import { RoleBottomNav } from '@/components/ui/bottom-nav';
 import { OwnerHeader } from '@/components/ui/owner';
 import { BottomTabInset } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useResident } from '@/context/resident-context';
 import { useToast } from '@/context/toast-context';
 import {
@@ -88,6 +89,7 @@ function formatDateHeader(isoString: string): string {
 export default function StudentGateHistoryScreen() {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const {
     resident: sharedResident,
     loadingResident,
@@ -327,6 +329,7 @@ export default function StudentGateHistoryScreen() {
   }, [recordGateToggle]);
 
   const handleConfirmGoingOut = async (payload: GoingOutSubmitPayload) => {
+    if (guardReadOnly('marking going out')) return;
     if (savingRef.current) return;
     savingRef.current = true;
     try {
@@ -380,6 +383,7 @@ export default function StudentGateHistoryScreen() {
   };
 
   const handleTellOwnerRunningLate = useCallback(async () => {
+    if (guardReadOnly('late check-in update')) return;
     if (savingRef.current || currentStatus !== 'OUT' || !latestLog) return;
     savingRef.current = true;
     try {
@@ -433,6 +437,7 @@ export default function StudentGateHistoryScreen() {
     }
   }, [
     currentStatus,
+    guardReadOnly,
     latestLog,
     movementMutation,
     resident?.id,
@@ -443,6 +448,7 @@ export default function StudentGateHistoryScreen() {
   ]);
 
   const handleQuickGateAction = useCallback(() => {
+    if (guardReadOnly('gate check-in/out')) return;
     if (currentStatus === 'IN') {
       setGoingOutModalMode('create');
       setGoingOutModalVisible(true);
@@ -467,13 +473,14 @@ export default function StudentGateHistoryScreen() {
       return;
     }
     void recordGateToggle('IN');
-  }, [currentStatus, latestLog, onLeave, recordGateToggle]);
+  }, [currentStatus, guardReadOnly, latestLog, onLeave, recordGateToggle]);
 
   const handleUpdateLeaveDate = useCallback(() => {
+    if (guardReadOnly('updating leave return date')) return;
     triggerLightHaptic();
     setGoingOutModalMode('update_leave');
     setGoingOutModalVisible(true);
-  }, []);
+  }, [guardReadOnly]);
 
   const filteredLogs = useMemo(() => {
     if (filter === 'all') return logs;

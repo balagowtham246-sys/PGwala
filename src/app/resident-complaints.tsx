@@ -30,6 +30,7 @@ import {
   StudentComplaintItem,
 } from '@/components/complaints/StudentComplaintModals';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useResident } from '@/context/resident-context';
 import { useToast } from '@/context/toast-context';
 import {
@@ -67,6 +68,7 @@ interface StudentResident {
 
 export default function StudentComplaintsScreen() {
   const { user } = useAuth();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const {
     resident: sharedResident,
     loadingResident,
@@ -297,6 +299,7 @@ export default function StudentComplaintsScreen() {
 
   // Submit new complaint (optimistic update + rollback on error + server-row replacement on success)
   const handleSubmitComplaint = async () => {
+    if (guardReadOnly('submitting a complaint')) return;
     if (!resident || submitting || submittingRef.current) return;
 
     const trimmedTitle = title.trim();
@@ -402,6 +405,7 @@ export default function StudentComplaintsScreen() {
 
   const handleDeleteComplaint = useCallback(
     (item: ComplaintRecord) => {
+      if (guardReadOnly('deleting an issue')) return;
       Alert.alert(
         'Delete Issue?',
         `Remove "${item.title}"? This cannot be undone.`,
@@ -430,7 +434,7 @@ export default function StudentComplaintsScreen() {
         ]
       );
     },
-    [refetchComplaints, showToast]
+    [guardReadOnly, refetchComplaints, showToast]
   );
 
   const renderComplaintItem = useCallback(

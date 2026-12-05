@@ -7,7 +7,8 @@ export const queryKeys = {
     all: ['billing'] as const,
     owner: (propertyId: string | null | undefined, monthIsoStart: string) =>
       ['billing', 'owner', propertyId ?? 'auto', monthIsoStart.slice(0, 7)] as const,
-    student: (userId: string) => ['billing', 'student', userId] as const,
+    student: (userId: string, residentId?: string | null) =>
+      ['billing', 'student', userId, residentId ?? 'self'] as const,
   },
   dashboard: {
     all: ['dashboard'] as const,
@@ -19,7 +20,10 @@ export const queryKeys = {
       ['dashboard', 'student', userId, dateIso] as const,
     studentNotices: (userId: string, propertyId: string, roomNumber: string) =>
       ['dashboard', 'studentNotices', userId, propertyId, roomNumber] as const,
-    warden: (userId: string) => ['dashboard', 'warden', userId] as const,
+    warden: (userId: string, previewPropertyId?: string | null) =>
+      previewPropertyId
+        ? (['dashboard', 'warden', 'preview', previewPropertyId] as const)
+        : (['dashboard', 'warden', userId] as const),
   },
   residents: {
     all: ['residents'] as const,

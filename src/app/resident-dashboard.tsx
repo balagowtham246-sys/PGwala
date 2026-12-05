@@ -19,6 +19,10 @@ import { AlertCircle, ChevronRight, ClipboardList, Clock, Megaphone } from 'luci
 
 import { BottomTabInset, OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import {
+  useDevPreview,
+  useDevPreviewReadOnlyGuard,
+} from '@/context/dev-preview-context';
 import { useResidentTabs } from '@/context/resident-tabs-context';
 import { useToast } from '@/context/toast-context';
 import {
@@ -68,6 +72,8 @@ const ACCIDENTAL_TAP_WINDOW_MS = 5 * 60 * 1000;
 export default function ResidentDashboardScreen() {
   const qc = useQueryClient();
   const { user, profile, refreshProfile } = useAuth();
+  const { isReadOnlyPreview, selectedPreviewResidentId } = useDevPreview();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const { isInsidePager, navigateToTab } = useResidentTabs();
   const { showToast } = useToast();
   const userId = user?.id;
@@ -83,7 +89,10 @@ export default function ResidentDashboardScreen() {
   const hasMountedRef = useRef(false);
   const savingMovementRef = useRef(false);
 
-  const dashboardQuery = useStudentDashboardQuery(userId);
+  const dashboardQuery = useStudentDashboardQuery(
+    userId,
+    isReadOnlyPreview ? selectedPreviewResidentId : null
+  );
   const movementMutation = useRecordStudentMovementMutation();
 
   const dashData = dashboardQuery.data;
@@ -252,6 +261,7 @@ export default function ResidentDashboardScreen() {
 
   const performUndoDirection = useCallback(
     async (targetDir: 'IN' | 'OUT') => {
+      if (guardReadOnly('gate check-in/out')) return;
       if (savingMovementRef.current) return;
       savingMovementRef.current = true;
       triggerLightHaptic();
@@ -280,11 +290,12 @@ export default function ResidentDashboardScreen() {
         savingMovementRef.current = false;
       }
     },
-    [movementMutation, resident, userId, showToast]
+    [guardReadOnly, movementMutation, resident, userId, showToast]
   );
 
   // 1-tap Check-In when back at PG (optimistic update + rollback via useRecordStudentMovementMutation)
   const proceedMarkBackIn = useCallback(async () => {
+    if (guardReadOnly('gate check-in')) return;
     if (savingMovementRef.current) return;
     savingMovementRef.current = true;
 
@@ -320,9 +331,10 @@ export default function ResidentDashboardScreen() {
     } finally {
       savingMovementRef.current = false;
     }
-  }, [movementMutation, resident, userId, performUndoDirection, showToast]);
+  }, [guardReadOnly, movementMutation, resident, userId, performUndoDirection, showToast]);
 
   const handleMarkBackIn = () => {
+    if (guardReadOnly('gate check-in')) return;
     if (savingMovementRef.current) return;
     const eventMs = latestMovement?.event_time
       ? new Date(latestMovement.event_time).getTime()
@@ -347,6 +359,7 @@ export default function ResidentDashboardScreen() {
 
   // Confirm Going Out with Purpose, Return Time & Food Requirement (optimistic)
   const handleConfirmGoingOut = async (payload: GoingOutSubmitPayload) => {
+    if (guardReadOnly('marking going out')) return;
     if (savingMovementRef.current) return;
     savingMovementRef.current = true;
 
@@ -409,6 +422,7 @@ export default function ResidentDashboardScreen() {
   };
 
   const handleTellOwnerRunningLate = async () => {
+    if (guardReadOnly('late check-in update')) return;
     if (
       savingMovementRef.current ||
       !latestMovement ||

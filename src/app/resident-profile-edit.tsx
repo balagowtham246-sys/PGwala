@@ -14,6 +14,7 @@ import { Lock, User, CheckCircle2, AlertCircle, Eye, EyeOff } from 'lucide-react
 
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useToast } from '@/context/toast-context';
 import { supabase } from '@/lib/supabase';
 import { extractErrorMessage } from '@/lib/error-utils';
@@ -25,6 +26,7 @@ import {
 
 export default function ResidentProfileEditScreen() {
   const { user, profile, refreshProfile } = useAuth();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const { showToast } = useToast();
 
   const [phoneNumber, setPhoneNumber] = useState(profile?.phone_number || '');
@@ -44,6 +46,7 @@ export default function ResidentProfileEditScreen() {
   const needsPhoneNumber = !profile?.phone_number?.trim();
 
   const handleSave = async () => {
+    if (guardReadOnly('saving profile changes')) return;
     if (!user?.id) return;
     const trimmedPhone = phoneNumber.trim();
 

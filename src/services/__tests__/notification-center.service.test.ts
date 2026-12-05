@@ -368,4 +368,47 @@ describe('notification-center.service', () => {
       expect(pageRes.data.items).toHaveLength(2);
     }
   });
+
+  it('does not falsely report hasMore on cached first-page reads when combined total >= 30 but each source < 30', async () => {
+    const logs = Array.from({ length: 18 }, (_, i) => ({
+      id: `log-${i}`,
+      resident_id: `res-${i}`,
+      direction: 'OUT' as const,
+      purpose: 'College',
+      event_time: `2026-11-20T08:${String(i).padStart(2, '0')}:00.000Z`,
+      residents: { id: `res-${i}`, full_name: `Student ${i}`, room_number: '101' },
+    }));
+    const complaints = Array.from({ length: 15 }, (_, i) => ({
+      id: `comp-${i}`,
+      resident_id: `res-${i}`,
+      title: `Issue ${i}`,
+      category: 'plumbing',
+      priority: 'medium',
+      status: 'open',
+      created_at: `2026-11-20T09:${String(i).padStart(2, '0')}:00.000Z`,
+      residents: { id: `res-${i}`, full_name: `Student ${i}`, room_number: '101' },
+    }));
+
+    setupSupabaseInboxMock({ movementLogs: logs, complaints });
+
+    // First call populates SWR cache (18 logs + 15 complaints = 33 merged items)
+    const fresh = await fetchOwnerInboxPage('owner-1', 'prop-1', { forceRefresh: true });
+    expect(fresh.ok).toBe(true);
+    if (fresh.ok) {
+      expect(fresh.data.items).toHaveLength(33);
+      expect(fresh.data.hasMore).toBe(false);
+      expect(fresh.data.hasMoreLogs).toBe(false);
+      expect(fresh.data.hasMoreComplaints).toBe(false);
+    }
+
+    // Second call reads from SWR cache and must preserve hasMore: false (prevents onEndReached flicker)
+    const cached = await fetchOwnerInboxPage('owner-1', 'prop-1', { forceRefresh: false });
+    expect(cached.ok).toBe(true);
+    if (cached.ok) {
+      expect(cached.data.items).toHaveLength(33);
+      expect(cached.data.hasMore).toBe(false);
+      expect(cached.data.hasMoreLogs).toBe(false);
+      expect(cached.data.hasMoreComplaints).toBe(false);
+    }
+  });
 });

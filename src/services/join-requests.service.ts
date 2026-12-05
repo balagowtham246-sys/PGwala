@@ -181,7 +181,9 @@ export async function fetchMyLatestJoinRequest(
 ): Promise<JoinRequestItem | null> {
   const { data, error } = await supabase
     .from('resident_join_requests')
-    .select('*, property:properties(name)')
+    .select(
+      'id, property_id, profile_id, full_name, email, phone_number, gender, emergency_contact, room_hint, status, rejection_reason, reviewed_at, created_at, property:properties(name)'
+    )
     .eq('profile_id', profileId)
     .order('created_at', { ascending: false })
     .limit(1)

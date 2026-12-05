@@ -115,4 +115,39 @@ describe('offline-queue', () => {
       remainingCount: 0,
     });
   });
+
+  it('preserves items enqueued concurrently while a flush is in-flight', async () => {
+    await enqueueOfflineMutation('gate_movement_log', { p_direction: 'OUT' }, 'k-initial');
+
+    let releaseExecutor!: () => void;
+    const executorStarted = new Promise<void>((resolve) => {
+      releaseExecutor = resolve;
+    });
+    let continueExecutor!: () => void;
+    const executorGate = new Promise<void>((resolve) => {
+      continueExecutor = resolve;
+    });
+
+    const flushPromise = flushOfflineQueue({
+      gate_movement_log: async () => {
+        releaseExecutor();
+        await executorGate;
+      },
+    });
+
+    await executorStarted;
+    await enqueueOfflineMutation('food_opt_in', { value: false }, 'k-during-flush');
+    continueExecutor();
+
+    const summary = await flushPromise;
+    expect(summary).toEqual({
+      succeeded: 1,
+      failedPermanent: 0,
+      retainedForRetry: 0,
+      remainingCount: 1,
+    });
+
+    const remaining = await getOfflineQueue();
+    expect(remaining.map((i) => i.idempotencyKey)).toEqual(['k-during-flush']);
+  });
 });

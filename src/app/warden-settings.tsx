@@ -16,10 +16,17 @@ import { Building2, LogOut, Phone, ShieldCheck } from 'lucide-react-native';
 import { SettingsComplianceSection } from '@/components/settings-compliance-section';
 import { OwnerHeader } from '@/components/ui/owner';
 import { useAuth } from '@/context/auth-context';
+import {
+  useDevPreview,
+  useDevPreviewReadOnlyGuard,
+} from '@/context/dev-preview-context';
 import { supabase } from '@/lib/supabase';
 
 export default function WardenSettingsScreen() {
   const { user, profile, signOut } = useAuth();
+  const { isReadOnlyPreview, previewPropertyId, previewPropertyName } =
+    useDevPreview();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const userId = user?.id;
   const [propertyName, setPropertyName] = useState<string | null>(null);
   const [ownerPhone, setOwnerPhone] = useState<string | null>(null);
@@ -28,6 +35,11 @@ export default function WardenSettingsScreen() {
     useCallback(() => {
       let active = true;
       (async () => {
+        if (isReadOnlyPreview && previewPropertyId) {
+          setPropertyName(previewPropertyName || 'Selected PG');
+          setOwnerPhone(profile?.phone_number?.trim() || null);
+          return;
+        }
         if (!userId) return;
         const { data } = await supabase
           .from('property_wardens')
@@ -55,7 +67,13 @@ export default function WardenSettingsScreen() {
       return () => {
         active = false;
       };
-    }, [userId])
+    }, [
+      isReadOnlyPreview,
+      previewPropertyId,
+      previewPropertyName,
+      profile?.phone_number,
+      userId,
+    ])
   );
 
   const handleCallOwner = () => {
@@ -73,6 +91,7 @@ export default function WardenSettingsScreen() {
   };
 
   const handleLogout = async () => {
+    if (guardReadOnly('logging out')) return;
     if (Platform.OS === 'web') {
       if (
         typeof window === 'undefined' ||

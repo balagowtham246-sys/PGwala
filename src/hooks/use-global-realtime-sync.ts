@@ -198,11 +198,13 @@ export function useGlobalRealtimeSync(): void {
     }
 
     let channelSubscribeCount = 0;
+    let disposed = false;
 
     const scheduleDomainSync = (
       domain: SyncDomain,
       source: 'broadcast' | 'postgres'
     ) => {
+      if (disposed) return;
       const now = Date.now();
       if (source === 'broadcast') {
         lastBroadcastAtRef.current[domain] = now;
@@ -217,6 +219,7 @@ export function useGlobalRealtimeSync(): void {
 
       timersRef.current[domain] = setTimeout(() => {
         delete timersRef.current[domain];
+        if (disposed) return;
         void invalidateDomainCaches(qc, domain, callbacksRef.current);
       }, DOMAIN_DEBOUNCE_MS);
     };
@@ -318,6 +321,7 @@ export function useGlobalRealtimeSync(): void {
         () => scheduleDomainSync('chat', 'postgres')
       )
       .subscribe((status) => {
+        if (disposed) return;
         if (status === 'SUBSCRIBED') {
           channelSubscribeCount += 1;
           registerActiveRealtimeChannel(channel, activePropertyId);
@@ -351,7 +355,9 @@ export function useGlobalRealtimeSync(): void {
             backoffAttemptRef.current += 1;
             retryTimerRef.current = setTimeout(() => {
               retryTimerRef.current = null;
-              setReconnectAttempt((n) => n + 1);
+              if (!disposed) {
+                setReconnectAttempt((n) => n + 1);
+              }
             }, delay);
           }
         }
@@ -359,6 +365,7 @@ export function useGlobalRealtimeSync(): void {
 
     const timersSnapshot = timersRef.current;
     return () => {
+      disposed = true;
       registerActiveRealtimeChannel(null, null);
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);

@@ -111,59 +111,83 @@ export async function fetchResidentProfile(
   startTrace(traceLabel);
 
   try {
-    const rawRes = await loadRawResidentProfileRow(residentId, traceLabel);
-    if (!rawRes) {
-      return fail(new Error('Resident not found.'));
-    }
-
-    const localMeta = await readLocalResidentMeta(rawRes.id);
-    const propObj = Array.isArray(rawRes.property)
-      ? rawRes.property[0]
-      : rawRes.property;
-
     const sevenDaysAgo = new Date(
       Date.now() - 7 * 24 * 60 * 60 * 1000
     ).toISOString();
 
-    const [chargesRes, logsRes, complaintsRes] = await Promise.all([
-      supabase
-        .from('charges')
-        .select('id, category, amount_paise, status, billing_period_start, due_date')
-        .eq('resident_id', rawRes.id)
-        .order('billing_period_start', { ascending: false })
-        .limit(12),
-      supabase
-        .from('movement_logs')
-        .select(
-          'id, direction, event_time, purpose, expected_return_time, expected_return_date, food_required, note'
-        )
-        .eq('resident_id', rawRes.id)
-        .gte('event_time', sevenDaysAgo)
-        .order('event_time', { ascending: false })
-        .limit(30),
-      supabase
-        .from('complaints')
-        .select(
-          'id, category, priority, status, title, description, created_at, resolution_notes'
-        )
-        .eq('resident_id', rawRes.id)
-        .order('created_at', { ascending: false })
-        .limit(20),
-    ]);
-    recordRoundTrip(traceLabel, 3);
+    // Run all profile queries in parallel (collapses 3-step sequential waterfall into 1 round trip)
+    const [rawRes, localMeta, chargesRes, logsRes, latestLogRes, complaintsRes] =
+      await Promise.all([
+        loadRawResidentProfileRow(residentId, traceLabel),
+        readLocalResidentMeta(residentId),
+        supabase
+          .from('charges')
+          .select(
+            'id, category, amount_paise, status, billing_period_start, due_date, payment_allocations(settled_amount_paise, status)'
+          )
+          .eq('resident_id', residentId)
+          .order('billing_period_start', { ascending: false })
+          .limit(12),
+        supabase
+          .from('movement_logs')
+          .select(
+            'id, direction, event_time, purpose, expected_return_time, expected_return_date, food_required, note'
+          )
+          .eq('resident_id', residentId)
+          .gte('event_time', sevenDaysAgo)
+          .order('event_time', { ascending: false })
+          .limit(30),
+        supabase
+          .from('movement_logs')
+          .select(
+            'id, direction, event_time, purpose, expected_return_time, expected_return_date, food_required, note'
+          )
+          .eq('resident_id', residentId)
+          .order('event_time', { ascending: false })
+          .limit(1),
+        supabase
+          .from('complaints')
+          .select(
+            'id, category, priority, status, title, description, created_at, resolution_notes'
+          )
+          .eq('resident_id', residentId)
+          .order('created_at', { ascending: false })
+          .limit(20),
+      ]);
+    recordRoundTrip(traceLabel, 4);
 
-    const recentCharges = (
-      (chargesRes.data ?? []) as ResidentChargeSummary[]
-    ).filter((c) => c.status !== 'cancelled');
+    if (!rawRes) {
+      return fail(new Error('Resident not found.'));
+    }
+
+    const propObj = Array.isArray(rawRes.property)
+      ? rawRes.property[0]
+      : rawRes.property;
+
+    type RawChargeWithAllocs = ResidentChargeSummary & {
+      payment_allocations?: { settled_amount_paise: number; status?: string }[] | null;
+    };
+
+    const rawCharges = ((chargesRes.data ?? []) as RawChargeWithAllocs[]).filter(
+      (c) => c.status !== 'cancelled'
+    );
+    const recentCharges: ResidentChargeSummary[] = rawCharges.map(
+      ({ payment_allocations: _allocs, ...charge }) => charge
+    );
     const currentMonthStart = getIstMonthStartIso();
     const currentMonthRent = recentCharges.find(
       (c) =>
         c.category === 'rent' && c.billing_period_start === currentMonthStart
     );
 
-    const pendingDuesPaise = recentCharges
+    const pendingDuesPaise = rawCharges
       .filter((c) => c.status !== 'settled' && c.status !== 'paid')
-      .reduce((sum, c) => sum + (c.amount_paise || 0), 0);
+      .reduce((sum, c) => {
+        const paidPaise = (c.payment_allocations ?? [])
+          .filter((a) => !a.status || a.status === 'active')
+          .reduce((acc, a) => acc + (a.settled_amount_paise || 0), 0);
+        return sum + Math.max(0, (c.amount_paise || 0) - paidPaise);
+      }, 0);
 
     const currentMonthDuesStatus: ResidentProfileData['currentMonthDuesStatus'] =
       !currentMonthRent
@@ -174,7 +198,9 @@ export async function fetchResidentProfile(
           : 'unpaid';
 
     const lastSevenDaysLogs = (logsRes.data ?? []) as ResidentMovementItem[];
-    const latestLog = lastSevenDaysLogs[0] ?? null;
+    const latestOverallLog =
+      ((latestLogRes.data ?? []) as ResidentMovementItem[])[0] ?? null;
+    const latestLog = lastSevenDaysLogs[0] ?? latestOverallLog;
     const gateStatus: 'IN' | 'OUT' = latestLog?.direction ?? 'IN';
 
     const recentComplaints = (complaintsRes.data ?? []) as ResidentComplaintItem[];
@@ -441,85 +467,131 @@ export async function checkoutResident(input: {
     let finalBillCreated = false;
     let releasedMachinesCount = 0;
 
-    if (input.generateFinalBill && input.finalBillPaise > 0) {
-      const periodStart = `${input.leavingDateIso.slice(0, 7)}-01`;
-      const { error: chargeErr } = await supabase.from('charges').insert({
-        property_id: input.propertyId,
-        resident_id: input.residentId,
-        category: 'rent',
-        amount_paise: input.finalBillPaise,
-        rent_amount_paise: input.finalBillPaise,
-        wm_amount_paise: 0,
-        status: 'outstanding',
-        billing_period_start: periodStart,
-        due_date: input.leavingDateIso,
-      });
-      recordRoundTrip(traceLabel, 1);
-
-      if (!chargeErr) {
-        finalBillCreated = true;
-      }
-    }
-
-    try {
-      const wmRes = await supabase
-        .from('washing_machines')
-        .update({
-          status: 'free',
-          current_resident_id: null,
-          started_at: null,
-        })
-        .eq('property_id', input.propertyId)
-        .eq('current_resident_id', input.residentId)
-        .eq('status', 'in_use')
-        .select('id');
-      if (!wmRes.error && Array.isArray(wmRes.data)) {
-        releasedMachinesCount = wmRes.data.length;
-      }
-    } catch {
-      // Non-fatal
-    }
-
-    try {
-      await supabase
-        .from('washing_machine_requests')
-        .update({ status: 'rejected' })
-        .eq('property_id', input.propertyId)
-        .eq('resident_id', input.residentId)
-        .eq('status', 'pending');
-    } catch {
-      // Non-fatal
-    }
-
-    const richRes = await supabase
-      .from('residents')
-      .update({
-        is_active: false,
-        left_at: input.leavingDateIso,
-      })
-      .eq('id', input.residentId);
-    recordRoundTrip(traceLabel, 1);
-
-    if (richRes.error && isMissingSchemaError(richRes.error)) {
-      const basicRes = await supabase
-        .from('residents')
-        .update({ is_active: false })
-        .eq('id', input.residentId);
-      recordRoundTrip(traceLabel, 1);
-      if (basicRes.error) {
-        return fail(basicRes.error, 'Could not check out resident.');
-      }
-    } else if (richRes.error) {
-      return fail(richRes.error, 'Could not check out resident.');
-    }
-
-    try {
-      await supabase.rpc('invalidate_resident_push_tokens', {
+    // Prefer single-roundtrip atomic SECURITY DEFINER RPC (works safely under charges RLS)
+    let usedAtomicRpc = false;
+    if (typeof supabase.rpc === 'function') {
+      const rpcRes = await supabase.rpc('checkout_resident_atomic', {
         p_property_id: input.propertyId,
         p_resident_id: input.residentId,
+        p_leaving_date: input.leavingDateIso,
+        p_generate_final_bill: input.generateFinalBill,
+        p_final_bill_paise: Math.max(0, Math.round(input.finalBillPaise || 0)),
       });
-    } catch {
-      // Non-fatal if migration 29 not yet applied
+
+      if (rpcRes && !rpcRes.error && rpcRes.data) {
+        recordRoundTrip(traceLabel, 1);
+        const payload = rpcRes.data as {
+          success?: boolean;
+          error?: string;
+          final_bill_created?: boolean;
+          released_machines_count?: number;
+        };
+        if (payload.success === false) {
+          return fail(
+            new Error(payload.error || 'Could not check out resident.')
+          );
+        }
+        usedAtomicRpc = true;
+        finalBillCreated = Boolean(payload.final_bill_created);
+        releasedMachinesCount = Number(payload.released_machines_count ?? 0);
+      } else if (
+        rpcRes?.error &&
+        rpcRes.error.code !== '42883' &&
+        rpcRes.error.code !== 'PGRST202' &&
+        !(rpcRes.error.message || '').toLowerCase().includes('checkout_resident_atomic')
+      ) {
+        return fail(rpcRes.error, 'Could not check out resident.');
+      }
+    }
+
+    if (!usedAtomicRpc) {
+      if (input.generateFinalBill && input.finalBillPaise > 0) {
+        const periodStart = `${input.leavingDateIso.slice(0, 7)}-01`;
+        const { error: chargeErr } = await supabase.from('charges').insert({
+          property_id: input.propertyId,
+          resident_id: input.residentId,
+          category: 'rent',
+          amount_paise: input.finalBillPaise,
+          rent_amount_paise: input.finalBillPaise,
+          wm_amount_paise: 0,
+          status: 'outstanding',
+          billing_period_start: periodStart,
+          due_date: input.leavingDateIso,
+        });
+        recordRoundTrip(traceLabel, 1);
+
+        if (!chargeErr) {
+          finalBillCreated = true;
+        }
+      }
+
+      const [wmOutcome] = await Promise.all([
+        (async () => {
+          try {
+            const wmRes = await supabase
+              .from('washing_machines')
+              .update({
+                status: 'free',
+                current_resident_id: null,
+                started_at: null,
+              })
+              .eq('property_id', input.propertyId)
+              .eq('current_resident_id', input.residentId)
+              .eq('status', 'in_use')
+              .select('id');
+            if (!wmRes.error && Array.isArray(wmRes.data)) {
+              return wmRes.data.length;
+            }
+          } catch {
+            // Non-fatal
+          }
+          return 0;
+        })(),
+        (async () => {
+          try {
+            await supabase
+              .from('washing_machine_requests')
+              .update({ status: 'rejected' })
+              .eq('property_id', input.propertyId)
+              .eq('resident_id', input.residentId)
+              .eq('status', 'pending');
+          } catch {
+            // Non-fatal
+          }
+        })(),
+      ]);
+      releasedMachinesCount = wmOutcome;
+
+      const richRes = await supabase
+        .from('residents')
+        .update({
+          is_active: false,
+          left_at: input.leavingDateIso,
+        })
+        .eq('id', input.residentId);
+      recordRoundTrip(traceLabel, 1);
+
+      if (richRes.error && isMissingSchemaError(richRes.error)) {
+        const basicRes = await supabase
+          .from('residents')
+          .update({ is_active: false })
+          .eq('id', input.residentId);
+        recordRoundTrip(traceLabel, 1);
+        if (basicRes.error) {
+          return fail(basicRes.error, 'Could not check out resident.');
+        }
+      } else if (richRes.error) {
+        return fail(richRes.error, 'Could not check out resident.');
+      }
+
+      try {
+        await supabase.rpc('invalidate_resident_push_tokens', {
+          p_property_id: input.propertyId,
+          p_resident_id: input.residentId,
+        });
+      } catch {
+        // Non-fatal if migration 29 not yet applied
+      }
     }
 
     await Promise.all([

@@ -778,6 +778,122 @@ async function runRealMigrationRlsTests() {
       secondEbAlloc?.success === true &&
       Number(secondEbAlloc?.total_allocated_paise) === 20000;
 
+    // --- Migration 45: Security, Ledger Integrity & Atomic Checkout ---
+    // 1) Cross-tenant p_report_id tampering blocked in record_partial_payment
+    await asAuthenticatedUser(db, IDS.owner2, () =>
+      db.query(`SELECT public.generate_monthly_bills($1, '2026-10-01'::date, 900000)`, [IDS.prop2])
+    );
+    const prop2ChargeRow = await db.query(
+      `SELECT id FROM public.charges WHERE resident_id = $1 AND category = 'rent' AND billing_period_start = '2026-10-01'::date AND status != 'cancelled' LIMIT 1`,
+      [IDS.res3]
+    );
+    const prop2ProofSubmit = await asAuthenticatedUser(db, IDS.user3, async () => {
+      const r = await db.query(
+        `SELECT public.submit_student_payment_proof($1, 'upi', 'res3/proof.jpg', '999888777666', 'Oct rent') AS res`,
+        [prop2ChargeRow.rows[0].id]
+      );
+      return r.rows[0].res;
+    });
+    const victimReportId = prop2ProofSubmit?.report_id;
+
+    // Owner 1 records partial payment on Owner 1's own EB bill while passing Owner 2's report ID
+    const prop1EbChargeRow = await db.query(
+      `SELECT id FROM public.charges WHERE resident_id = $1 AND category = 'electricity' AND billing_period_start = '2026-11-01'::date AND status != 'cancelled' LIMIT 1`,
+      [IDS.res2]
+    );
+    await asAuthenticatedUser(db, IDS.owner1, () =>
+      db.query(
+        `SELECT public.record_partial_payment($1, 5000, 'cash', 'Partial EB', $2) AS res`,
+        [prop1EbChargeRow.rows[0].id, victimReportId]
+      )
+    );
+    const victimReportAfter = await db.query(
+      `SELECT status FROM public.student_payment_reports WHERE id = $1`,
+      [victimReportId]
+    );
+    const crossTenantReportTamperBlocked = victimReportAfter.rows[0]?.status === 'pending';
+
+    // 2) Paying or confirming a cancelled charge is rejected
+    const payCancelledRes = await asAuthenticatedUser(db, IDS.owner1, async () => {
+      const r = await db.query(
+        `SELECT public.record_partial_payment($1, 5000, 'cash', 'Should fail') AS res`,
+        [firstEbChargeRow.rows[0].id]
+      );
+      return r.rows[0].res;
+    });
+    const confirmCancelledRes = await asAuthenticatedUser(db, IDS.owner1, async () => {
+      const r = await db.query(
+        `SELECT public.confirm_monthly_payment($1, NULL, 'cash', 'Should fail') AS res`,
+        [firstEbChargeRow.rows[0].id]
+      );
+      return r.rows[0].res;
+    });
+    const payCancelledBlocked =
+      payCancelledRes?.success === false && confirmCancelledRes?.success === false;
+
+    // 3) Reducing monthly rent below already-recorded partial payment is rejected
+    await asAuthenticatedUser(db, IDS.owner1, () =>
+      db.query(`SELECT public.generate_monthly_bills($1, '2026-09-01'::date, 800000)`, [IDS.prop1])
+    );
+    const septRes2Charge = await db.query(
+      `SELECT id FROM public.charges WHERE resident_id = $1 AND category = 'rent' AND billing_period_start = '2026-09-01'::date AND status != 'cancelled' LIMIT 1`,
+      [IDS.res2]
+    );
+    await asAuthenticatedUser(db, IDS.owner1, () =>
+      db.query(
+        `SELECT public.record_partial_payment($1, 600000, 'cash', 'Part Sept rent') AS res`,
+        [septRes2Charge.rows[0].id]
+      )
+    );
+    const lowerRentBelowPaidRes = await asAuthenticatedUser(db, IDS.owner1, async () => {
+      const r = await db.query(
+        `SELECT public.update_resident_rent($1, $2, 400000, '2026-09-01'::date) AS res`,
+        [IDS.prop1, IDS.res2]
+      );
+      return r.rows[0].res;
+    });
+    const reduceRentBelowPartialPaidBlocked = lowerRentBelowPaidRes?.success === false;
+
+    // 4) Scoped get_residents_directory_summary still computes accurate partial dues
+    const dirSummaryRows = await asAuthenticatedUser(db, IDS.owner1, () =>
+      db.query(`SELECT id, pending_dues_paise FROM public.get_residents_directory_summary($1)`, [
+        IDS.prop1,
+      ])
+    );
+    const dirRes2 = dirSummaryRows.rows.find((row) => row.id === IDS.res2);
+    // res2 has: Sept rent (900000 incl. AC/WM - 600000 = 300000) + Nov EB (20000 - 5000 = 15000) = 315000 (+ any prior unpaid)
+    const scopedDirSummaryAccurate = Boolean(dirRes2) && Number(dirRes2.pending_dues_paise) >= 315000;
+
+    // 5) checkout_resident_atomic blocks cross-owner and succeeds atomically with final pro-rata bill
+    const crossOwnerCheckoutRes = await asAuthenticatedUser(db, IDS.owner2, async () => {
+      const r = await db.query(
+        `SELECT public.checkout_resident_atomic($1, $2, '2026-12-15'::date, true, 400000) AS res`,
+        [IDS.prop1, IDS.res2]
+      );
+      return r.rows[0].res;
+    });
+    const atomicCheckoutRes = await asAuthenticatedUser(db, IDS.owner1, async () => {
+      const r = await db.query(
+        `SELECT public.checkout_resident_atomic($1, $2, '2026-12-15'::date, true, 400000) AS res`,
+        [IDS.prop1, IDS.res2]
+      );
+      return r.rows[0].res;
+    });
+    const res2AfterCheckout = await db.query(
+      `SELECT is_active, left_at FROM public.residents WHERE id = $1`,
+      [IDS.res2]
+    );
+    const decFinalBill = await db.query(
+      `SELECT amount_paise, status FROM public.charges WHERE resident_id = $1 AND category = 'rent' AND billing_period_start = '2026-12-01'::date AND status != 'cancelled' LIMIT 1`,
+      [IDS.res2]
+    );
+    const atomicCheckoutEnforced =
+      crossOwnerCheckoutRes?.success === false &&
+      atomicCheckoutRes?.success === true &&
+      atomicCheckoutRes?.final_bill_created === true &&
+      res2AfterCheckout.rows[0]?.is_active === false &&
+      Number(decFinalBill.rows[0]?.amount_paise) === 400000;
+
     return {
       user1AnnouncementIds: user1Announcements.rows.map((r) => r.id),
       user2AnnouncementIds: user2Announcements.rows.map((r) => r.id),
@@ -840,6 +956,11 @@ async function runRealMigrationRlsTests() {
         withdrawOwnProofSucceededAndOtherBlocked,
         ownerMovementInsertWithoutEventTimeSucceeded,
         ebReallocateAfterCancelSucceeded,
+        crossTenantReportTamperBlocked,
+        payCancelledBlocked,
+        reduceRentBelowPartialPaidBlocked,
+        scopedDirSummaryAccurate,
+        atomicCheckoutEnforced,
       },
     };
   } finally {

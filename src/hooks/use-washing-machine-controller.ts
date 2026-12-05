@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import * as Notifications from 'expo-notifications';
 
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useToast } from '@/context/toast-context';
 import { broadcastPropertySync } from '@/lib/realtime-sync';
 import { supabase } from '@/lib/supabase';
@@ -111,6 +112,7 @@ export function useWashingMachineController({
   currentResidentId,
 }: UseWashingMachineControllerParams) {
   const { showToast } = useToast();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const [machines, setMachines] = useState<WashingMachineUnitData[]>([]);
   const [residentEnabled, setResidentEnabled] = useState(true);
   const [requestStatus, setRequestStatus] =
@@ -297,6 +299,7 @@ export function useWashingMachineController({
   }, [machines, notifyMap, showToast]);
 
   const handleToggleNotify = async (unit: WashingMachineUnitData) => {
+    if (guardReadOnly('washing machine reminder')) return;
     const existingId = notifyMap[unit.id];
     if (existingId) {
       if (existingId !== 'in_app_only') {
@@ -493,6 +496,7 @@ export function useWashingMachineController({
   }, [propertyId, userRole, currentResidentId, isAppActive, fetchStatus]);
 
   const handleRequestAccess = async () => {
+    if (guardReadOnly('requesting washing machine access')) return;
     if (!propertyId || requestingAccess) return;
     try {
       setRequestingAccess(true);
@@ -511,6 +515,7 @@ export function useWashingMachineController({
   };
 
   const handleStartUsing = async (targetMachineId?: string) => {
+    if (guardReadOnly('starting a washing machine')) return;
     if (!propertyId || actionLoading || actionLockRef.current) return;
 
     if (userRole === 'student' && currentResidentId) {
@@ -607,6 +612,7 @@ export function useWashingMachineController({
   };
 
   const handleMarkFree = async (targetMachineId?: string) => {
+    if (guardReadOnly('marking a washing machine free')) return;
     if (!propertyId || actionLoading || actionLockRef.current) return;
 
     Alert.alert(
@@ -657,6 +663,7 @@ export function useWashingMachineController({
   };
 
   const handleJoinQueue = async () => {
+    if (guardReadOnly('joining the washing machine queue')) return;
     if (!propertyId || !queueEligible || inQueue || queueActionLockRef.current) {
       return;
     }
@@ -720,6 +727,7 @@ export function useWashingMachineController({
   };
 
   const handleLeaveQueue = async () => {
+    if (guardReadOnly('leaving the washing machine queue')) return;
     if (!propertyId || !inQueue || queueActionLockRef.current) return;
     queueActionLockRef.current = true;
     setQueueActionLoading(true);

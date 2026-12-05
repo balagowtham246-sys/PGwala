@@ -32,6 +32,7 @@ import {
 
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { ResidentContextData, useResident } from '@/context/resident-context';
 import { useToast } from '@/context/toast-context';
 import {
@@ -87,6 +88,7 @@ function toAccommodationDetails(
 
 export default function ResidentAccommodationScreen() {
   const { user, profile } = useAuth();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const {
     resident: sharedResident,
     residentError,
@@ -155,6 +157,7 @@ export default function ResidentAccommodationScreen() {
   }, [sharedResident, loadAccommodation, refreshResident]);
 
   const handleStartEditEmergency = () => {
+    if (guardReadOnly('editing emergency contact')) return;
     triggerSelectionHaptic();
     setEmergencyDraft(accommodation?.emergencyContact ?? '');
     setIsEditingEmergency(true);
@@ -166,6 +169,7 @@ export default function ResidentAccommodationScreen() {
   };
 
   const handleSaveEmergency = async () => {
+    if (guardReadOnly('saving emergency contact')) return;
     if (!accommodation || savingEmergency) return;
     setSavingEmergency(true);
     try {

@@ -1,4 +1,6 @@
+import { QUICK_JUMP_ROUTES } from '../dev-jump-routes';
 import {
+  DEV_PREVIEW_ROUTES,
   evaluateNavigationRedirect,
   OWNER_ROUTES,
   STUDENT_ROUTES,
@@ -262,6 +264,119 @@ describe('navigation-guards', () => {
           currentSegment: 'unknown-route',
         })
       ).toBe('/owner-tabs');
+    });
+
+    it('permits cross-role read-only preview ONLY for allowlisted owners with devPreviewActive', () => {
+      // Allowlisted admin owner with devPreviewActive=true can open all resident, warden, and join-pg routes
+      for (const route of DEV_PREVIEW_ROUTES) {
+        expect(
+          evaluateNavigationRedirect({
+            hasSession: true,
+            role: 'owner',
+            currentSegment: route,
+            userEmail: 'admin.pgwala@gmail.com',
+            isDevBuild: false,
+            devPreviewActive: true,
+          })
+        ).toBeNull();
+      }
+
+      // Even with devPreviewActive=true, admin owner is still blocked from /login and unknown segments
+      expect(
+        evaluateNavigationRedirect({
+          hasSession: true,
+          role: 'owner',
+          currentSegment: 'login',
+          userEmail: 'admin.pgwala@gmail.com',
+          isDevBuild: false,
+          devPreviewActive: true,
+        })
+      ).toBe('/owner-tabs');
+      expect(
+        evaluateNavigationRedirect({
+          hasSession: true,
+          role: 'owner',
+          currentSegment: 'unknown-route',
+          userEmail: 'admin.pgwala@gmail.com',
+          isDevBuild: false,
+          devPreviewActive: true,
+        })
+      ).toBe('/owner-tabs');
+
+      // Allowlisted admin owner WITHOUT devPreviewActive stays locked to owner routes
+      expect(
+        evaluateNavigationRedirect({
+          hasSession: true,
+          role: 'owner',
+          currentSegment: 'resident-tabs',
+          userEmail: 'admin.pgwala@gmail.com',
+          isDevBuild: false,
+          devPreviewActive: false,
+        })
+      ).toBe('/owner-tabs');
+
+      // Regular non-allowlisted owner CANNOT bypass via devPreviewActive=true in production
+      for (const route of DEV_PREVIEW_ROUTES) {
+        expect(
+          evaluateNavigationRedirect({
+            hasSession: true,
+            role: 'owner',
+            currentSegment: route,
+            userEmail: 'regular.owner@example.com',
+            isDevBuild: false,
+            devPreviewActive: true,
+          })
+        ).toBe('/owner-tabs');
+      }
+
+      // Students and wardens can NEVER escalate via devPreviewActive=true even with an admin email
+      expect(
+        evaluateNavigationRedirect({
+          hasSession: true,
+          role: 'student',
+          currentSegment: 'owner-tabs',
+          userEmail: 'admin.pgwala@gmail.com',
+          isDevBuild: true,
+          devPreviewActive: true,
+        })
+      ).toBe('/resident-tabs');
+      expect(
+        evaluateNavigationRedirect({
+          hasSession: true,
+          role: 'warden',
+          currentSegment: 'owner-tabs',
+          userEmail: 'admin.pgwala@gmail.com',
+          isDevBuild: true,
+          devPreviewActive: true,
+        })
+      ).toBe('/warden-dashboard');
+    });
+
+    it('lists every resident, warden, and owner route in Developer Monitor Quick Jump', () => {
+      const jumpIds = new Set(QUICK_JUMP_ROUTES.map((r) => r.id));
+
+      for (const studentRoute of STUDENT_ROUTES) {
+        expect(jumpIds.has(studentRoute)).toBe(true);
+        const entry = QUICK_JUMP_ROUTES.find((r) => r.id === studentRoute);
+        expect(entry?.previewPersona).toBe('resident');
+      }
+
+      expect(jumpIds.has('join-pg')).toBe(true);
+      expect(
+        QUICK_JUMP_ROUTES.find((r) => r.id === 'join-pg')?.previewPersona
+      ).toBe('resident');
+
+      for (const wardenRoute of WARDEN_ROUTES.filter(
+        (r) => r !== 'resident-profile-edit'
+      )) {
+        expect(jumpIds.has(wardenRoute)).toBe(true);
+        const entry = QUICK_JUMP_ROUTES.find((r) => r.id === wardenRoute);
+        expect(entry?.previewPersona).toBe('warden');
+      }
+
+      for (const ownerRoute of OWNER_ROUTES.filter((r) => r !== '(tabs)')) {
+        expect(jumpIds.has(ownerRoute)).toBe(true);
+      }
     });
   });
 });

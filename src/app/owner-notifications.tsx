@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Platform,
@@ -53,6 +53,10 @@ export default function OwnerNotificationsScreen() {
   const [savedNotice, setSavedNotice] = useState(false);
   const [testingNotif, setTestingNotif] = useState(false);
   const [testNotice, setTestNotice] = useState<string | null>(null);
+  const saveSeqRef = useRef(0);
+  const prefsRef = useRef<OwnerNotificationPreferences>(
+    DEFAULT_OWNER_NOTIFICATION_PREFERENCES
+  );
 
   useEffect(() => {
     let active = true;
@@ -71,6 +75,7 @@ export default function OwnerNotificationsScreen() {
       if (!ownerId) return;
       const res = await fetchOwnerNotificationPreferences(ownerId);
       if (active && res.ok) {
+        prefsRef.current = res.data;
         setPrefs(res.data);
       }
     })();
@@ -87,7 +92,8 @@ export default function OwnerNotificationsScreen() {
 
   const persistPreferences = async (
     next: OwnerNotificationPreferences,
-    previous: OwnerNotificationPreferences
+    previous: OwnerNotificationPreferences,
+    seq: number
   ) => {
     if (!ownerId) return;
 
@@ -96,7 +102,9 @@ export default function OwnerNotificationsScreen() {
         await registerForPushNotifications().catch(() => {});
         if (Platform.OS !== 'web') {
           const perm = await Notifications.getPermissionsAsync().catch(() => null);
-          if (perm) setPermissionStatus(perm.status);
+          if (perm && seq === saveSeqRef.current) {
+            setPermissionStatus(perm.status);
+          }
         }
       } else {
         await unregisterPushToken().catch(() => {});
@@ -104,23 +112,27 @@ export default function OwnerNotificationsScreen() {
     }
 
     const res = await saveOwnerNotificationPreferences(ownerId, next);
+    if (seq !== saveSeqRef.current) return;
+
     if (res.ok) {
       setSavedNotice(true);
     } else {
+      prefsRef.current = previous;
       setPrefs(previous);
       showToast(res.error.message);
     }
   };
 
   const updatePrefs = (patch: Partial<OwnerNotificationPreferences>) => {
-    setPrefs((prev) => {
-      const next: OwnerNotificationPreferences = {
-        ...prev,
-        ...patch,
-      };
-      void persistPreferences(next, prev);
-      return next;
-    });
+    const previous = prefsRef.current;
+    const next: OwnerNotificationPreferences = {
+      ...previous,
+      ...patch,
+    };
+    prefsRef.current = next;
+    setPrefs(next);
+    const seq = ++saveSeqRef.current;
+    void persistPreferences(next, previous, seq);
   };
 
   const handleSendTestNotification = async () => {
@@ -165,7 +177,7 @@ export default function OwnerNotificationsScreen() {
         try {
           await Notifications.setNotificationChannelAsync('owner-alerts', {
             name: 'Owner Alerts',
-            importance: 6, // AndroidImportance.HIGH === 6
+            importance: 4, // AndroidImportance.HIGH === 4
           });
         } catch (channelErr) {
           console.warn('[OwnerNotifications] Channel setup skipped:', channelErr);

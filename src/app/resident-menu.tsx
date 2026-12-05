@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/owner';
 import { OwnerTheme } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
+import { useDevPreviewReadOnlyGuard } from '@/context/dev-preview-context';
 import { useResident } from '@/context/resident-context';
 import { useToast } from '@/context/toast-context';
 import { useStudentMultiDayMenusQuery } from '@/hooks/use-food-menu';
@@ -109,6 +110,7 @@ const EMPTY_DAY_MENU: DayMenuMap = {
 export default function StudentMenuScreen() {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const guardReadOnly = useDevPreviewReadOnlyGuard();
   const {
     resident: sharedResident,
     loadingResident,
@@ -221,6 +223,7 @@ export default function StudentMenuScreen() {
   };
 
   const handleToggleMealAlerts = async (nextValue: boolean) => {
+    if (guardReadOnly('changing meal alerts')) return;
     if (savingOptIn) return;
     setOptInOverride(nextValue);
     patchResident({ mealOptIn: nextValue });
